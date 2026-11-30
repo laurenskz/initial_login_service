@@ -1,7 +1,7 @@
 import os
 from dataclasses import dataclass
 
-from grpc import insecure_channel
+from login.channels import make_channel
 from injector import Module, singleton, provider
 
 from com.baboea.models.concepts_pb2 import ConceptRef
@@ -137,27 +137,27 @@ class NetworkingModule(Module):
     @provider
     @singleton
     def provide_property_stub(self, locations: Locations) -> PropertyServiceStub:
-        return PropertyServiceStub(insecure_channel(locations.crud_address))
+        return PropertyServiceStub(make_channel(locations.crud_address))
 
     @singleton
     @provider
     def provide_template_recipe_stub(self, locations: Locations) -> ImprovedTemplateRecipeServiceStub:
-        return ImprovedTemplateRecipeServiceStub(insecure_channel(locations.crud_address))
+        return ImprovedTemplateRecipeServiceStub(make_channel(locations.crud_address))
 
     @provider
     @singleton
     def provide_concept_stub(self, locations: Locations) -> ConceptServiceStub:
-        return ConceptServiceStub(insecure_channel(locations.crud_address))
+        return ConceptServiceStub(make_channel(locations.crud_address))
 
     @provider
     @singleton
     def provide_concept_tag_stub(self, locations: Locations) -> ConceptTagServiceStub:
-        return ConceptTagServiceStub(insecure_channel(locations.crud_address))
+        return ConceptTagServiceStub(make_channel(locations.crud_address))
 
     @provider
     @singleton
     def provide_application_stub(self, locations: Locations) -> ApplicationLevelServiceStub:
-        return ApplicationLevelServiceStub(insecure_channel(locations.crud_address))
+        return ApplicationLevelServiceStub(make_channel(locations.crud_address))
 
     @provider
     @singleton
@@ -169,34 +169,34 @@ class NetworkingModule(Module):
     @provider
     @singleton
     def provide_meal_service(self, locations: Locations) -> MealServiceStub:
-        return MealServiceStub(insecure_channel(locations.crud_address))
+        return MealServiceStub(make_channel(locations.crud_address))
 
     @provider
     @singleton
     def provide_quantified_recipes(self, locations: Locations) -> RecipeServiceStub:
-        return RecipeServiceStub(insecure_channel(locations.crud_address))
+        return RecipeServiceStub(make_channel(locations.crud_address))
 
     @provider
     @singleton
     def provide_day_service(self, locations: Locations) -> MealPlanDayServiceStub:
-        return MealPlanDayServiceStub(insecure_channel(locations.crud_address))
+        return MealPlanDayServiceStub(make_channel(locations.crud_address))
 
     @provider
     @singleton
     def provide_user_service(self, locations: Locations) -> UserServiceStub:
-        return UserServiceStub(insecure_channel(locations.crud_address))
+        return UserServiceStub(make_channel(locations.crud_address))
 
     @provider
     @singleton
     def provide_objective_group_service(self, locations: Locations) -> ObjectiveGroupServiceStub:
-        return ObjectiveGroupServiceStub(insecure_channel(locations.crud_address))
+        return ObjectiveGroupServiceStub(make_channel(locations.crud_address))
 
     @provider
     @singleton
     def provide_diet_service(self, locations: Locations) -> UserDietServiceStub:
-        return UserDietServiceStub(insecure_channel(locations.crud_address))
+        return UserDietServiceStub(make_channel(locations.crud_address))
 
     @provider
     @singleton
     def provide_curated_diet(self, locations: Locations) -> CuratedDietServiceStub:
-        return CuratedDietServiceStub(insecure_channel(locations.crud_address))
+        return CuratedDietServiceStub(make_channel(locations.crud_address))
