@@ -5,7 +5,13 @@ from dataclasses import dataclass
 from injector import inject
 
 from com.baboea.services.login_service_pb2 import InitialLoginForm, ActivityLevel, Gender, MacroStrategy, \
-    DesiredWeightLoss, ProteinStrategy
+    DesiredWeightLoss, ProteinStrategy, DesiredSetup
+
+# The simple sign-up (what the app uses) does not ask about protein or carbs: it plans 1.5 g of
+# protein per kg of body weight and balanced (normal) carbs. Users change these later in their
+# objectives, themselves or with the AI. The advanced setup still uses the form's answers.
+SIMPLE_SETUP_PROTEIN_G_PER_KG = 1.5
+SIMPLE_SETUP_MACROS = MacroStrategy.balanced
 
 
 @dataclass
@@ -66,10 +72,12 @@ class BaseBmrUseCase(BmrUseCase):
             Gender.female: (23, 50)
         }
         minFiber, maxFiber = fiber[form.personal.gender]
-        minCarb, maxCarb = carb_percentages[form.macros]
-        minFat, maxFat = fat_percentages[form.macros]
-        minProtein, maxProtein = grams_of_protein[form.proteinStrategy] * 0.99, grams_of_protein[
-            form.proteinStrategy] * 1.05
+        simple = form.desiredSetup == DesiredSetup.simplified
+        macros = SIMPLE_SETUP_MACROS if simple else form.macros
+        protein = SIMPLE_SETUP_PROTEIN_G_PER_KG * bw if simple else grams_of_protein[form.proteinStrategy]
+        minCarb, maxCarb = carb_percentages[macros]
+        minFat, maxFat = fat_percentages[macros]
+        minProtein, maxProtein = protein * 0.99, protein * 1.05
         return UserReqs(
             minKcal=kcal * 0.99,
             maxKcal=kcal * 1.01,
