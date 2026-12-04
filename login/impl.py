@@ -99,7 +99,7 @@ class GrpcLoginService(UserInitServiceServicer):
         admin_diet: UserDietDefinition = self.load_admin_diet()
         all_meal_refs = self.create_meals(request,
                                           user) if request.desiredSetup == DesiredSetup.advanced else self.create_meals_from_admin_diet(
-            admin_diet, user)
+            admin_diet, user, request)
         self.create_days(user, all_meal_refs)
         target_objective_groups = self.create_objectives(request, all_meal_refs, user)
         # Get portion sizes from admin user
@@ -119,9 +119,28 @@ class GrpcLoginService(UserInitServiceServicer):
         return self.diet_service.ByUser(UserRef(id=admin_user.id))
 
     def load_curated_diet(self, request: InitialLoginForm) -> CuratedDiet:
+        # No diet chosen (the app no longer asks at sign-up): the user eats everything, i.e. a diet
+        # without any food restrictions. They can pick or tune one later, themselves or with the AI.
+        if not request.diet.id:
+            return CuratedDiet()
         return self.curated_diet.Get(GetRequest(id=request.diet.id))
 
-    def create_meals_from_admin_diet(self, admin_diet: UserDietDefinition, user: UserRef) -> List[MealRef]:
+    @staticmethod
+    def apply_meal_choices(meal: Meal, request: Optional[InitialLoginForm]) -> Meal:
+        """Applies the sign-up choice for this meal (matched by name) to a meal copied from the
+        admin diet: "Surprise me" (smart.enabled) turns smart recipes on, "Pick recipes" turns them
+        off, so that meal is planned only from the recipes the user picks. Meals the form does not
+        name keep the admin's setting."""
+        if request is None:
+            return meal
+        chosen = {m.name.strip().lower(): m for m in request.meals}
+        form_meal = chosen.get(meal.name.strip().lower())
+        if form_meal is not None:
+            meal.smartRecipes.enabled = form_meal.smart.enabled
+        return meal
+
+    def create_meals_from_admin_diet(self, admin_diet: UserDietDefinition, user: UserRef,
+                                     request: Optional[InitialLoginForm] = None) -> List[MealRef]:
         refs = []
         for m in admin_diet.mealSizes.sizes:
             admin_meal: Meal = self.meal_service.Get(GetRequest(id=m.meal.id))
@@ -129,6 +148,7 @@ class GrpcLoginService(UserInitServiceServicer):
             meal.CopyFrom(admin_meal)
             meal.owner.CopyFrom(user)
             meal.id = ""
+            GrpcLoginService.apply_meal_choices(meal, request)
             our_meal: AddResponse = self.meal_service.Add(meal)
             refs.append(MealRef(id=our_meal.id))
         return refs
