@@ -153,7 +153,7 @@ class SignUpService(unittest.TestCase):
                          ["p_kcal", "p_protein", "p_fiber", "p_fat", "p_net_carbs"])
         self.assertEqual({k: (v.min, v.max, v.step) for k, v in diet.portionSizes.conceptValues.items()},
                          {"1": (100, 310, 15), "623": (10, 700, 15)})
-        self.assertEqual(len(diet.objectiveGroups), 4)
+        self.assertEqual(len(diet.objectiveGroups), 5)
 
     def test_the_whole_food_tree_is_allowed_except_supplements(self):
         diet = self.sign_up(self.EVERY_MEAL)
@@ -173,6 +173,22 @@ class SignUpService(unittest.TestCase):
         self.assertEqual([m.name for m in self.added_meals], ["Lunch"])
         diet = self.diets.Add.call_args.args[0]
         self.assertEqual([s.size for s in diet.mealSizes.sizes], [1.0])
+
+    def test_fats_and_sugars_targets(self):
+        self.sign_up(self.EVERY_MEAL)
+        group = next(g.args[0] for g in self.groups.Add.call_args_list if g.args[0].name == "Fats and sugars")
+        self.assertEqual(group.owner.id, "152")
+        got = {}
+        for o in group.objectives:
+            self.assertEqual(o.applicationLevel.id, "day")
+            got[o.numerator.id] = (o.useRatio, o.denominator.id if o.useRatio else None, o.scaleNumerator,
+                                   o.min if o.useMin else None, o.max if o.useMax else None)
+        self.assertEqual(got, {
+            "p_sugars": (True, "p_kcal", 4, None, 0.17),  # 4 kcal/g: sugar kcal at most 17% of kcal
+            "p_sfa": (True, "p_kcal", 9, None, 0.10),
+            "p_pufa": (True, "p_kcal", 9, None, 0.09),
+            "p_omega_3": (False, None, 1, 2.5, None),  # at least 2.5 g a day
+        })
 
     def test_a_failed_setup_fails_the_call(self):
         self.diets.Add.side_effect = RuntimeError("crud is down")
