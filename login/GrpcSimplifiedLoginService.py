@@ -1,6 +1,8 @@
 from typing import Iterable, List
 
+import grpc
 from injector import inject
+from loguru import logger
 
 from com.baboea.concept_pb2 import BoolConceptValues
 from com.baboea.models.curated_diet_pb2 import CuratedDiet
@@ -14,11 +16,13 @@ from com.baboea.services.diet_service_pb2_grpc import UserDietServiceStub
 from com.baboea.services.login_service_pb2 import InitialLoginForm
 from com.baboea.services.login_service_pb2_grpc import UserInitServiceServicer
 from com.baboea.services.user_service_pb2_grpc import UserServiceStub
-from login.dependencies import InitProperties
+from login.dependencies import InitProperties, AdminDiet, Concepts
 from login.simplified_setup import ObjectiveGroupCreator, MealCreator, DayCreator
 
 
 class GrpcSimplifiedLoginService(UserInitServiceServicer):
+    """Sign-up: creates a new user's meals, day, objectives and diet."""
+
     @inject
     def __init__(self,
                  objective_creator: ObjectiveGroupCreator,
@@ -27,8 +31,9 @@ class GrpcSimplifiedLoginService(UserInitServiceServicer):
                  user_service: UserServiceStub,
                  user_diet_service: UserDietServiceStub,
                  curated_diet_service: CuratedDietServiceStub,
-                 admin_diet: UserDietDefinition,
-                 props: InitProperties
+                 admin_diet: AdminDiet,
+                 props: InitProperties,
+                 concepts: Concepts,
                  ):
         super().__init__()
         self.user_diet_service = user_diet_service
@@ -39,60 +44,82 @@ class GrpcSimplifiedLoginService(UserInitServiceServicer):
         self.curated_diet_service = curated_diet_service
         self.admin_diet = admin_diet
         self.props = props
+        self.concepts = concepts
 
     def SetupUser(self, request: InitialLoginForm, context):
-        print("Adding first user")
         try:
-            self.create_user(request)
+            user = self.create_user(request)
+            logger.bind(user=user.id).info("User set up")
             return OperationResponse()
-        except:
-            print("Error while setting up user")
+        except Exception as e:
+            # Fail the call: a user left without a diet has no meal sizes, portion sizes or
+            # meal-balancing properties, and generating their plan fails.
+            logger.exception("Failed to set up user")
+            context.abort(grpc.StatusCode.INTERNAL, f"Setting up the user failed: {e}")
 
-    def create_user(self, request):
+    def create_user(self, request) -> UserRef:
         response: AddResponse = self.user_service.Add(
             User(externalId=request.remoteUserId, name=request.personal.name))
         user: UserRef = UserRef(id=response.id)
-        meals_with_size = self.meal_creator.create_meals(user, request)
-        objective_groups = self.objective_creator.create_user(user, request)
-        days = self.day_creator.create_meals(user, request, [m.meal for m in meals_with_size])
+        admin_diet = self.admin_diet.load()
+        meals_with_size = list(self.meal_creator.create_meals(user, request, admin_diet))
+        objective_groups = list(self.objective_creator.create_user(user, request))
+        self.day_creator.create_meals(user, request, [m.meal for m in meals_with_size])
         self.user_diet_service.Add(
             self.create_diet(
                 request,
-                self.curated_diet_service.Get(GetRequest(id=request.diet.id)),
-                admin_diet=self.admin_diet,
+                self.load_curated_diet(request),
+                admin_diet=admin_diet,
                 user=user,
                 all_meals=meals_with_size,
                 target_objective_groups=objective_groups,
-                meal_balancing_properties=self.get_meal_balancing_properties(self.props)
+                meal_balancing_properties=self.get_meal_balancing_properties(self.props),
+                concepts=self.concepts,
             )
         )
+        return user
 
+    def load_curated_diet(self, request: InitialLoginForm) -> CuratedDiet:
+        # No diet chosen (the app does not ask at sign-up): the user eats everything. They can pick
+        # or tune a diet later, themselves or with the AI.
+        if not request.diet.id:
+            return CuratedDiet()
+        return self.curated_diet_service.Get(GetRequest(id=request.diet.id))
+
+    @staticmethod
     def create_diet(
-            self,
             request: InitialLoginForm,
             curated: CuratedDiet,
             admin_diet: UserDietDefinition,
             user: UserRef,
             all_meals: Iterable[ClientMealSize],
             target_objective_groups: Iterable[ObjectiveGroupRef],
-            meal_balancing_properties: Iterable[PropertyRef]
+            meal_balancing_properties: Iterable[PropertyRef],
+            concepts: Concepts,
     ) -> UserDietDefinition:
-        # Add diet definition
+        # The whole food tree is allowed (root on) and supplements are not, as in every curated
+        # diet; then the chosen diet's own choices, then the foods the user hates.
+        base = {concepts.root.id: True}
+        if concepts.supplements is not None:
+            base[concepts.supplements.id] = False
         return UserDietDefinition(
             owner=user,
             objectiveGroups=target_objective_groups,
             portionSizes=admin_diet.portionSizes,
             concepts=BoolConceptValues(
                 conceptValues={
-                    **{food: not b for food, b in request.hatedFoods.conceptValues.items() if b},
-                    **curated.concepts.conceptValues
-                }, tagPreferences=curated.concepts.tagPreferences
+                    **base,
+                    **curated.concepts.conceptValues,
+                    **{food: False for food, hated in request.hatedFoods.conceptValues.items() if hated},
+                },
+                tagPreferences=curated.concepts.tagPreferences
             ),
             mealSizes=MealSizes(sizes=all_meals),
             mealBalancingProperties=meal_balancing_properties
         )
 
-    def get_meal_balancing_properties(self, properties: InitProperties) -> List[PropertyRef]:
+    @staticmethod
+    def get_meal_balancing_properties(properties: InitProperties) -> List[PropertyRef]:
         return [
             properties.kcal,
             properties.protein,

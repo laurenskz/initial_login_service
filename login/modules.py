@@ -1,5 +1,9 @@
 import os
 from dataclasses import dataclass
+from typing import Optional
+
+import grpc
+from loguru import logger
 
 from login.channels import make_channel
 from injector import Module, singleton, provider
@@ -25,13 +29,23 @@ from login.GrpcSimplifiedLoginService import GrpcSimplifiedLoginService
 from login.bmr import BaseBmrUseCase
 from login.bmr import BmrUseCase
 from login.day_creator import BaseDayCreator
-from login.dependencies import Concepts, ConceptTags, InitProperties, ApplicationLevels, PropertyByHandleResolver
+from login.dependencies import Concepts, ConceptTags, InitProperties, ApplicationLevels, PropertyByHandleResolver, \
+    AdminDiet, GrpcAdminDiet
 from login.dependencies import GrpcPropertyByHandleResolver
 from login.impl import GrpcLoginService
 from login.meal_creator import BaseMealCreator
 from login.nutrients import VitaminsAndMinerals, NUTRIENT_DATA
 from login.objective_group_creator import BaseObjectiveGroupCreator
 from login.simplified_setup import ObjectiveGroupCreator, MealCreator, DayCreator
+
+
+def optional_concept(concept_service: ConceptServiceStub, handle: str) -> Optional[ConceptRef]:
+    try:
+        concept = concept_service.ByHandle(FindSingleHandleRequest(handle=handle))
+        return ConceptRef(id=concept.id) if concept.id else None
+    except grpc.RpcError:
+        logger.warning(f"No concept with handle '{handle}'")
+        return None
 
 
 class CreatorModule(Module):
@@ -101,6 +115,7 @@ class DataModule(Module):
             water=ConceptRef(id=concept_service.ByHandle(FindSingleHandleRequest(handle="water")).id),
             fruit=ConceptRef(id=concept_service.ByHandle(FindSingleHandleRequest(handle="fruit")).id),
             vegetable=ConceptRef(id=concept_service.ByHandle(FindSingleHandleRequest(handle="vegetable")).id),
+            supplements=optional_concept(concept_service, "supplements"),
         )
 
     @provider
@@ -122,9 +137,10 @@ class DataModule(Module):
     @provider
     @singleton
     def provide_admin_diet(self, user_service: UserServiceStub,
-                           diet_service: UserDietServiceStub) -> UserDietDefinition:
-        admin_user: User = user_service.FindByHandle(FindSingleHandleRequest(handle="admin"))
-        return diet_service.ByUser(UserRef(id=admin_user.id))
+                           diet_service: UserDietServiceStub) -> AdminDiet:
+        # Loaded per sign-up, so a change to the admin's meals, meal sizes or portions applies to the
+        # next new user without restarting this service.
+        return GrpcAdminDiet(user_service, diet_service)
 
 
 class NetworkingModule(Module):

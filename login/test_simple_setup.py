@@ -1,6 +1,28 @@
 import unittest
 from unittest.mock import Mock
 
+import grpc
+from injector import Injector, Module
+
+from com.baboea.concept_pb2 import BoolConceptValues, PortionConceptValues, PortionSize
+from com.baboea.models.concepts_pb2 import Concept
+from com.baboea.services.application_level_service_pb2_grpc import ApplicationLevelServiceStub
+from com.baboea.services.concept_service_pb2_grpc import ConceptServiceStub
+from com.baboea.services.concept_tag_service_pb2_grpc import ConceptTagServiceStub
+from com.baboea.services.curated_diet_service_pb2_grpc import CuratedDietServiceStub
+from com.baboea.services.diet_service_pb2_grpc import UserDietServiceStub
+from com.baboea.services.login_service_pb2 import MealStructurePreference, MealSize
+from com.baboea.services.login_service_pb2_grpc import UserInitServiceServicer
+from com.baboea.services.meal_plan_day_service_pb2_grpc import MealPlanDayServiceStub
+from com.baboea.services.meal_service_pb2_grpc import MealServiceStub
+from com.baboea.services.objective_group_service_pb2_grpc import ObjectiveGroupServiceStub
+from com.baboea.services.property_service_pb2_grpc import PropertyServiceStub
+from com.baboea.services.recipe_service_pb2_grpc import RecipeServiceStub
+from com.baboea.services.template_recipe_service_pb2_grpc import ImprovedTemplateRecipeServiceStub
+from com.baboea.services.user_service_pb2_grpc import UserServiceStub
+from login.dependencies import PropertyByHandleResolver, GrpcPropertyByHandleResolver
+from login.modules import ObjectiveModule, UseCaseModule, DataModule, CreatorModule
+
 from com.baboea.models.curated_diet_pb2 import CuratedDiet, CuratedDietRef
 from com.baboea.models.diet_pb2 import UserDietDefinition, MealSizes, ClientMealSize
 from com.baboea.models.meal_pb2 import Meal, MealRef, SmartRecipePreferences
@@ -9,7 +31,6 @@ from com.baboea.services.base_pb2 import AddResponse, GetRequest
 from com.baboea.services.login_service_pb2 import InitialLoginForm, MealInit, PersonalData, DesiredSetup, \
     MacroStrategy, ProteinStrategy, Gender, ActivityLevel
 from login.bmr import BaseBmrUseCase
-from login.impl import GrpcLoginService
 from login.dependencies import InitProperties, Concepts, ConceptTags, ApplicationLevels
 from com.baboea.models.concept_tag_pb2 import ConceptTagRef
 from com.baboea.models.concepts_pb2 import ConceptRef
@@ -46,112 +67,121 @@ class SimpleSetupDefaults(unittest.TestCase):
         self.assertAlmostEqual(reqs.minProtein, 80 * 2.5 * 0.99)
         self.assertEqual((reqs.minCarbPercentage, reqs.maxCarbPercentage), (0.0, 0.05))
 
-    def test_no_diet_chosen_means_eat_everything(self):
-        svc = Mock()
-        diet = GrpcLoginService.load_curated_diet(svc, InitialLoginForm())
-        self.assertEqual(diet, CuratedDiet())
-        self.assertEqual(len(diet.concepts.conceptValues), 0)
-        self.assertEqual(len(diet.concepts.tagPreferences), 0)
-        svc.curated_diet.Get.assert_not_called()
 
-    def test_a_chosen_diet_is_still_loaded(self):
-        svc = Mock()
-        svc.curated_diet.Get.return_value = CuratedDiet(emoji="x")
-        diet = GrpcLoginService.load_curated_diet(svc, InitialLoginForm(diet=CuratedDietRef(id="5")))
-        svc.curated_diet.Get.assert_called_once_with(GetRequest(id="5"))
-        self.assertEqual(diet.emoji, "x")
+class SignUpService(unittest.TestCase):
+    """The sign-up service as main.py wires it (the real injector modules, fake backend stubs)."""
 
+    ADMIN_MEALS = {"1": ("Breakfast", 1.0, True), "2": ("Lunch", 1.0, True), "3": ("Dinner", 1.25, True),
+                   "4": ("Snacks", 0.75, False)}
 
-class MealChoices(unittest.TestCase):
-    def admin_meal(self, name, smart):
-        return Meal(id="9", name=name, smartRecipes=SmartRecipePreferences(enabled=smart, minTime=5))
-
-    def test_surprise_me_turns_smart_recipes_on_and_pick_turns_them_off(self):
-        request = InitialLoginForm(meals=[meal_init("Breakfast", False), meal_init("snacks", True)])
-        breakfast = GrpcLoginService.apply_meal_choices(self.admin_meal("Breakfast", True), request)
-        snacks = GrpcLoginService.apply_meal_choices(self.admin_meal("Snacks", False), request)
-        self.assertFalse(breakfast.smartRecipes.enabled)
-        self.assertTrue(snacks.smartRecipes.enabled)
-        # Only the switch changes; the rest of the admin's smart settings are kept.
-        self.assertEqual(breakfast.smartRecipes.minTime, 5)
-
-    def test_meals_the_form_does_not_name_keep_the_admin_setting(self):
-        request = InitialLoginForm(meals=[meal_init("Lunch", False)])
-        self.assertTrue(GrpcLoginService.apply_meal_choices(self.admin_meal("Dinner", True), request)
-                        .smartRecipes.enabled)
-        self.assertTrue(GrpcLoginService.apply_meal_choices(self.admin_meal("Dinner", True), None)
-                        .smartRecipes.enabled)
-
-    def test_copied_admin_meals_get_the_choices(self):
-        svc = Mock()
-        admin = {"1": self.admin_meal("Breakfast", True), "2": self.admin_meal("Snacks", False)}
-        svc.meal_service.Get.side_effect = lambda r: admin[r.id]
-        added = []
-        svc.meal_service.Add.side_effect = lambda m: (added.append(Meal().__class__.FromString(m.SerializeToString())),
-                                                      AddResponse(id=str(len(added))))[1]
-        diet = UserDietDefinition(mealSizes=MealSizes(sizes=[ClientMealSize(meal=MealRef(id="1"), size=1),
-                                                             ClientMealSize(meal=MealRef(id="2"), size=0.5)]))
-        request = InitialLoginForm(meals=[meal_init("Breakfast", False), meal_init("Snacks", True)])
-        refs = GrpcLoginService.create_meals_from_admin_diet(svc, diet, UserRef(id="7"), request)
-        self.assertEqual([r.id for r in refs], ["1", "2"])
-        self.assertEqual([(m.name, m.smartRecipes.enabled, m.owner.id, m.id) for m in added],
-                         [("Breakfast", False, "7", ""), ("Snacks", True, "7", "")])
-        # The admin's own meals are untouched.
-        self.assertTrue(admin["1"].smartRecipes.enabled)
-
-
-class SimpleSignUpSavesTheDiet(unittest.TestCase):
-    """Regression: a simple sign-up (no diet chosen, as the app now sends it) must end with a diet that
-    has a meal size for every created meal and the meal-balancing properties. Without them the
-    generator has no meal sizes and fails ("Invalid bounds from sizes [0.0,NaN]")."""
-
-    def service(self):
+    def setUp(self):
         ids = iter(range(100, 10000))
         add = lambda *_: AddResponse(id=str(next(ids)))
-        props = InitProperties(kcal=PropertyRef(id="p_kcal"), fat=PropertyRef(id="p_fat"),
-                               protein=PropertyRef(id="p_protein"), fiber=PropertyRef(id="p_fiber"),
-                               net_carbs=PropertyRef(id="p_net_carbs"), recipe_count=PropertyRef(id="p_count"),
-                               food_weight=PropertyRef(id="p_weight"))
-        concepts = Concepts(*[ConceptRef(id=f"c{i}") for i in range(6)])
-        tags = ConceptTags(common_item=ConceptTagRef(id="t1"), side_dish=ConceptTagRef(id="t2"))
-        levels = ApplicationLevels(meal=ApplicationLevelRef(id="meal"), day=ApplicationLevelRef(id="day"))
-        resolver = Mock()
-        resolver.resolve.side_effect = lambda handle: PropertyRef(id="p_" + handle)
-        meals, users, groups, diets, curated = Mock(), Mock(), Mock(), Mock(), Mock()
-        admin_sizes = [("1", 1.0), ("2", 1.0), ("3", 1.25), ("4", 0.75)]
-        meals.Get.side_effect = lambda r: Meal(id=r.id, name={"1": "Breakfast", "2": "Lunch", "3": "Dinner",
-                                                              "4": "Snacks"}[r.id])
-        meals.Add.side_effect = add
-        users.FindByHandle.return_value = User(id="22")
-        diets.ByUser.return_value = UserDietDefinition(mealSizes=MealSizes(
-            sizes=[ClientMealSize(meal=MealRef(id=i), size=s) for i, s in admin_sizes]))
-        diets.Add.side_effect = add
-        groups.Add.side_effect = add
-        svc = GrpcLoginService(BaseBmrUseCase(), concepts, tags, levels, props, resolver, meals, Mock(), Mock(),
-                               users, groups, diets, curated, Mock(), Mock())
-        return svc, meals, diets, curated
+        self.meals, self.users, self.groups, self.diets, self.curated, self.days = (Mock() for _ in range(6))
+        self.added_meals = []
 
-    def test_simple_sign_up_without_a_diet_saves_meal_sizes_and_balancing_properties(self):
-        svc, meals, diets, curated = self.service()
-        request = form(DesiredSetup.simplified, meals=[meal_init(n, True) for n in ["Breakfast", "Lunch", "Dinner", "Snacks"]])
-        svc.initialize_user(request, UserRef(id="152"))
+        def add_meal(m):
+            self.added_meals.append(Meal.FromString(m.SerializeToString()))
+            return add()
 
-        curated.Get.assert_not_called()
-        diets.Add.assert_called_once()
-        diet: UserDietDefinition = diets.Add.call_args.args[0]
-        created_meals = [str(i) for i in range(100, 100 + meals.Add.call_count)]
+        self.meals.Get.side_effect = lambda r: Meal(
+            id=r.id, name=self.ADMIN_MEALS[r.id][0],
+            smartRecipes=SmartRecipePreferences(enabled=self.ADMIN_MEALS[r.id][2], minTime=5))
+        self.meals.Add.side_effect = add_meal
+        self.users.FindByHandle.return_value = User(id="22")
+        self.users.Add.return_value = AddResponse(id="152")
+        portions = PortionConceptValues(conceptValues={"1": PortionSize(min=100, max=310, step=15),
+                                                       "623": PortionSize(min=10, max=700, step=15)})
+        self.diets.ByUser.return_value = UserDietDefinition(
+            portionSizes=portions,
+            mealSizes=MealSizes(sizes=[ClientMealSize(meal=MealRef(id=i), size=s)
+                                       for i, (_, s, _) in self.ADMIN_MEALS.items()]))
+        self.diets.Add.side_effect = add
+        self.groups.Add.side_effect = add
+        self.days.Add.side_effect = add
+        concept_ids = {"root": "1", "fat": "623", "pantry": "2", "water": "3", "fruit": "4", "vegetable": "5",
+                       "supplements": "660"}
+        concept_stub = Mock()
+        concept_stub.ByHandle.side_effect = lambda r: Concept(id=concept_ids[r.handle])
+        by_handle = Mock()
+        by_handle.ByHandleOrCreate.side_effect = lambda r: PropertyRef(id="p_" + r.handle)
+        levels = Mock()
+        levels.ByHandleOrCreate.side_effect = lambda r: ApplicationLevelRef(id=r.handle)
+        tags = Mock()
+        tags.ByHandleOrCreate.side_effect = lambda r: ConceptTagRef(id=r.handle)
+        stubs = {MealServiceStub: self.meals, UserServiceStub: self.users, ObjectiveGroupServiceStub: self.groups,
+                 UserDietServiceStub: self.diets, CuratedDietServiceStub: self.curated,
+                 MealPlanDayServiceStub: self.days, ConceptServiceStub: concept_stub,
+                 PropertyServiceStub: by_handle, ApplicationLevelServiceStub: levels, ConceptTagServiceStub: tags,
+                 ImprovedTemplateRecipeServiceStub: Mock(), RecipeServiceStub: Mock()}
+
+        class FakeBackend(Module):
+            def configure(self, binder):
+                for cls, stub in stubs.items():
+                    binder.bind(cls, to=stub)
+                binder.bind(PropertyByHandleResolver, to=GrpcPropertyByHandleResolver(by_handle))
+
+        self.service = Injector([ObjectiveModule(), UseCaseModule(), DataModule(), CreatorModule(),
+                                 FakeBackend()]).get(UserInitServiceServicer)
+
+    def sign_up(self, choices, **kw):
+        """choices: (meal name, surprise me) per meal, as the app sends them."""
+        meals = [MealInit(name=n, mealPref=MealStructurePreference.generated, mealSize=MealSize.normal,
+                          smart=SmartRecipePreferences(enabled=surprise)) for n, surprise in choices]
+        self.service.SetupUser(form(DesiredSetup.simplified, meals=meals, **kw), Mock())
+        self.diets.Add.assert_called_once()
+        return self.diets.Add.call_args.args[0]
+
+    EVERY_MEAL = [("Breakfast", True), ("Lunch", True), ("Dinner", True), ("Snacks", True)]
+
+    def test_pick_recipes_turns_smart_recipes_off_and_surprise_me_on(self):
+        self.sign_up([("Breakfast", False), ("Lunch", True), ("Dinner", False), ("Snacks", True)])
+        self.assertEqual([(m.name, m.smartRecipes.enabled, m.owner.id, m.id) for m in self.added_meals],
+                         [("Breakfast", False, "152", ""), ("Lunch", True, "152", ""),
+                          ("Dinner", False, "152", ""), ("Snacks", True, "152", "")])
+        # The admin's other smart-recipe settings are kept.
+        self.assertEqual({m.smartRecipes.minTime for m in self.added_meals}, {5})
+
+    def test_the_diet_has_meal_sizes_balancing_properties_and_portions(self):
+        diet = self.sign_up(self.EVERY_MEAL)
+        self.curated.Get.assert_not_called()  # no diet chosen at sign-up
         self.assertEqual(diet.owner.id, "152")
+        # Every created meal has the admin's size for that meal.
         self.assertEqual([(s.meal.id, s.size) for s in diet.mealSizes.sizes],
-                         list(zip(created_meals, [1.0, 1.0, 1.25, 0.75])))
-        self.assertEqual({p.id for p in diet.mealBalancingProperties},
-                         {"p_kcal", "p_protein", "p_fiber", "p_fat", "p_net_carbs"})
+                         [("100", 1.0), ("101", 1.0), ("102", 1.25), ("103", 0.75)])
+        self.assertEqual([p.id for p in diet.mealBalancingProperties],
+                         ["p_kcal", "p_protein", "p_fiber", "p_fat", "p_net_carbs"])
+        self.assertEqual({k: (v.min, v.max, v.step) for k, v in diet.portionSizes.conceptValues.items()},
+                         {"1": (100, 310, 15), "623": (10, 700, 15)})
+        self.assertEqual(len(diet.objectiveGroups), 4)
 
-    def test_setup_user_reports_a_failed_setup(self):
-        svc, _, diets, _ = self.service()
-        svc.user_service.Add.return_value = AddResponse(id="152")
-        diets.Add.side_effect = RuntimeError("crud is down")
-        with self.assertRaises(RuntimeError):
-            svc.SetupUser(form(DesiredSetup.simplified, meals=[meal_init("Lunch", True)]), Mock())
+    def test_the_whole_food_tree_is_allowed_except_supplements(self):
+        diet = self.sign_up(self.EVERY_MEAL)
+        self.assertEqual(dict(diet.concepts.conceptValues), {"1": True, "660": False})
+
+    def test_hated_foods_and_a_chosen_diet_are_applied_on_top(self):
+        self.curated.Get.return_value = CuratedDiet(concepts=BoolConceptValues(conceptValues={"7": False}))
+        diet = self.sign_up(self.EVERY_MEAL, diet=CuratedDietRef(id="5"),
+                            hatedFoods=BoolConceptValues(conceptValues={"42": True, "43": False}))
+        self.curated.Get.assert_called_once_with(GetRequest(id="5"))
+        self.assertEqual(dict(diet.concepts.conceptValues), {"1": True, "660": False, "7": False, "42": False})
+
+    def test_a_skipped_meal_is_not_created(self):
+        meals = [MealInit(name="Breakfast", mealPref=MealStructurePreference.disable),
+                 MealInit(name="Lunch", mealPref=MealStructurePreference.generated)]
+        self.service.SetupUser(form(DesiredSetup.simplified, meals=meals), Mock())
+        self.assertEqual([m.name for m in self.added_meals], ["Lunch"])
+        diet = self.diets.Add.call_args.args[0]
+        self.assertEqual([s.size for s in diet.mealSizes.sizes], [1.0])
+
+    def test_a_failed_setup_fails_the_call(self):
+        self.diets.Add.side_effect = RuntimeError("crud is down")
+        context = Mock()
+        context.abort.side_effect = Exception("aborted")
+        with self.assertRaises(Exception):
+            self.service.SetupUser(form(DesiredSetup.simplified, meals=[]), context)
+        context.abort.assert_called_once()
+        self.assertEqual(context.abort.call_args.args[0], grpc.StatusCode.INTERNAL)
 
 
 if __name__ == '__main__':
