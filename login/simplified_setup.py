@@ -2,7 +2,7 @@ from abc import abstractmethod
 from typing import Protocol, Iterable, Tuple
 
 from com.baboea.models.days_pb2 import MealPlanDayRef
-from com.baboea.models.diet_pb2 import ClientMealSize
+from com.baboea.models.diet_pb2 import ClientMealSize, UserDietDefinition
 from com.baboea.models.meal_pb2 import MealRef
 from com.baboea.models.objectivegroup_pb2 import ObjectiveGroupRef
 from com.baboea.models.users_pb2 import UserRef
@@ -18,7 +18,8 @@ class ObjectiveGroupCreator(Protocol):
 
 class MealCreator(Protocol):
     @abstractmethod
-    def create_meals(self, user: UserRef, login: InitialLoginForm) -> Iterable[ClientMealSize]:
+    def create_meals(self, user: UserRef, login: InitialLoginForm,
+                     admin_diet: UserDietDefinition) -> Iterable[ClientMealSize]:
         pass
 
 
