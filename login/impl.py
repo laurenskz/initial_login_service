@@ -91,7 +91,10 @@ class GrpcLoginService(UserInitServiceServicer):
                 operation_response = self.initialize_user(request, user)
                 logger.bind(user=user).info("Successfully setup user")
             except Exception:
+                # Log it, then fail the call with this error: a user left without a diet has no meal
+                # sizes or meal-balancing properties, and generating their plan fails.
                 logger.bind(user=user).exception("Failed to setup user")
+                raise
         GrpcLoginService.users_setup_counter.inc()
         return operation_response
 

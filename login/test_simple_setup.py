@@ -10,6 +10,12 @@ from com.baboea.services.login_service_pb2 import InitialLoginForm, MealInit, Pe
     MacroStrategy, ProteinStrategy, Gender, ActivityLevel
 from login.bmr import BaseBmrUseCase
 from login.impl import GrpcLoginService
+from login.dependencies import InitProperties, Concepts, ConceptTags, ApplicationLevels
+from com.baboea.models.concept_tag_pb2 import ConceptTagRef
+from com.baboea.models.concepts_pb2 import ConceptRef
+from com.baboea.models.objectivegroup_pb2 import ApplicationLevelRef
+from com.baboea.models.property_pb2 import PropertyRef
+from com.baboea.models.users_pb2 import User
 
 
 def form(setup, **kw):
@@ -92,6 +98,60 @@ class MealChoices(unittest.TestCase):
                          [("Breakfast", False, "7", ""), ("Snacks", True, "7", "")])
         # The admin's own meals are untouched.
         self.assertTrue(admin["1"].smartRecipes.enabled)
+
+
+class SimpleSignUpSavesTheDiet(unittest.TestCase):
+    """Regression: a simple sign-up (no diet chosen, as the app now sends it) must end with a diet that
+    has a meal size for every created meal and the meal-balancing properties. Without them the
+    generator has no meal sizes and fails ("Invalid bounds from sizes [0.0,NaN]")."""
+
+    def service(self):
+        ids = iter(range(100, 10000))
+        add = lambda *_: AddResponse(id=str(next(ids)))
+        props = InitProperties(kcal=PropertyRef(id="p_kcal"), fat=PropertyRef(id="p_fat"),
+                               protein=PropertyRef(id="p_protein"), fiber=PropertyRef(id="p_fiber"),
+                               net_carbs=PropertyRef(id="p_net_carbs"), recipe_count=PropertyRef(id="p_count"),
+                               food_weight=PropertyRef(id="p_weight"))
+        concepts = Concepts(*[ConceptRef(id=f"c{i}") for i in range(6)])
+        tags = ConceptTags(common_item=ConceptTagRef(id="t1"), side_dish=ConceptTagRef(id="t2"))
+        levels = ApplicationLevels(meal=ApplicationLevelRef(id="meal"), day=ApplicationLevelRef(id="day"))
+        resolver = Mock()
+        resolver.resolve.side_effect = lambda handle: PropertyRef(id="p_" + handle)
+        meals, users, groups, diets, curated = Mock(), Mock(), Mock(), Mock(), Mock()
+        admin_sizes = [("1", 1.0), ("2", 1.0), ("3", 1.25), ("4", 0.75)]
+        meals.Get.side_effect = lambda r: Meal(id=r.id, name={"1": "Breakfast", "2": "Lunch", "3": "Dinner",
+                                                              "4": "Snacks"}[r.id])
+        meals.Add.side_effect = add
+        users.FindByHandle.return_value = User(id="22")
+        diets.ByUser.return_value = UserDietDefinition(mealSizes=MealSizes(
+            sizes=[ClientMealSize(meal=MealRef(id=i), size=s) for i, s in admin_sizes]))
+        diets.Add.side_effect = add
+        groups.Add.side_effect = add
+        svc = GrpcLoginService(BaseBmrUseCase(), concepts, tags, levels, props, resolver, meals, Mock(), Mock(),
+                               users, groups, diets, curated, Mock(), Mock())
+        return svc, meals, diets, curated
+
+    def test_simple_sign_up_without_a_diet_saves_meal_sizes_and_balancing_properties(self):
+        svc, meals, diets, curated = self.service()
+        request = form(DesiredSetup.simplified, meals=[meal_init(n, True) for n in ["Breakfast", "Lunch", "Dinner", "Snacks"]])
+        svc.initialize_user(request, UserRef(id="152"))
+
+        curated.Get.assert_not_called()
+        diets.Add.assert_called_once()
+        diet: UserDietDefinition = diets.Add.call_args.args[0]
+        created_meals = [str(i) for i in range(100, 100 + meals.Add.call_count)]
+        self.assertEqual(diet.owner.id, "152")
+        self.assertEqual([(s.meal.id, s.size) for s in diet.mealSizes.sizes],
+                         list(zip(created_meals, [1.0, 1.0, 1.25, 0.75])))
+        self.assertEqual({p.id for p in diet.mealBalancingProperties},
+                         {"p_kcal", "p_protein", "p_fiber", "p_fat", "p_net_carbs"})
+
+    def test_setup_user_reports_a_failed_setup(self):
+        svc, _, diets, _ = self.service()
+        svc.user_service.Add.return_value = AddResponse(id="152")
+        diets.Add.side_effect = RuntimeError("crud is down")
+        with self.assertRaises(RuntimeError):
+            svc.SetupUser(form(DesiredSetup.simplified, meals=[meal_init("Lunch", True)]), Mock())
 
 
 if __name__ == '__main__':
