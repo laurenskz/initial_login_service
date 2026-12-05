@@ -93,6 +93,8 @@ class BaseObjectiveGroupCreator(ObjectiveGroupCreator):
             BaseObjectiveGroupCreator.create_fruit_and_veg_objective(properties=properties, concepts=concepts,
                                                                      application_levels=application_levels, user=user),
             BaseObjectiveGroupCreator.create_nutrient_targets(vitamins, resolver, application_levels, user),
+            BaseObjectiveGroupCreator.create_fats_and_sugars_objective(properties, resolver, application_levels,
+                                                                       user),
             BaseObjectiveGroupCreator.create_recipe_preferences_objective(properties, application_levels, user)
         ]
         return objective_groups
@@ -158,6 +160,32 @@ class BaseObjectiveGroupCreator(ObjectiveGroupCreator):
             scaleNumerator=1,
             numeratorConcepts=RequirementConcepts(useAllConcepts=True),
             reward=1.0
+        )
+
+    @staticmethod
+    def create_fats_and_sugars_objective(properties: InitProperties, resolver: PropertyByHandleResolver,
+                                         application_levels: ApplicationLevels, user: UserRef) -> ObjectiveGroup:
+        """Per day: sugars at most 17% of calories, saturated fat (SFA) at most 10%, polyunsaturated fat
+        (PUFA) at most 9%, and at least 2.5 g omega-3 (ALA + EPA + DHA)."""
+        def max_share_of_kcal(handle: str, max_share: float, kcal_per_gram: float) -> SpecializedRequirement:
+            return BaseObjectiveGroupCreator.create_kcal_ratio_requirement(
+                min_percentage=None, max_percentage=max_share, selected_property=resolver.resolve(handle),
+                kcal_per_unit=kcal_per_gram, properties=properties, application_levels=application_levels)
+
+        return ObjectiveGroup(
+            name="Fats and sugars",
+            description="Limits sugars to 17% of your calories, saturated fat to 10% and polyunsaturated fat to 9%, "
+                        "and asks for at least 2.5 g of omega-3 fatty acids a day. Feel free to adjust.",
+            owner=user,
+            reward=1.0,
+            objectives=[
+                max_share_of_kcal("sugars", 0.17, 4),
+                max_share_of_kcal("sfa", 0.10, 9),
+                max_share_of_kcal("pufa", 0.09, 9),
+                BaseObjectiveGroupCreator.create_absolute_requirement(
+                    min_value=2.5, max_value=None, selected_property=resolver.resolve("omega_3"),
+                    application_levels=application_levels),
+            ]
         )
 
     @staticmethod
@@ -236,7 +264,8 @@ class BaseObjectiveGroupCreator(ObjectiveGroupCreator):
         )
 
     @staticmethod
-    def create_kcal_ratio_requirement(min_percentage: float, max_percentage: float, selected_property: PropertyRef,
+    def create_kcal_ratio_requirement(min_percentage: Optional[float], max_percentage: Optional[float],
+                                      selected_property: PropertyRef,
                                       kcal_per_unit: float,
                                       properties: InitProperties,
                                       application_levels: ApplicationLevels) -> SpecializedRequirement:
@@ -245,10 +274,10 @@ class BaseObjectiveGroupCreator(ObjectiveGroupCreator):
             numerator=selected_property,
             denominator=properties.kcal,
             useRatio=True,
-            useMax=True,
-            useMin=True,
-            min=min_percentage,
-            max=max_percentage,
+            useMax=max_percentage is not None,
+            useMin=min_percentage is not None,
+            min=min_percentage or 0,
+            max=max_percentage if max_percentage is not None else 1,
             numeratorMeals=MealSelection(
                 useAllMeals=True,
                 useAllDays=True,
