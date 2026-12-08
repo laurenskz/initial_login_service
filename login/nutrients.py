@@ -20,7 +20,9 @@ NUTRIENT_DATA = VitaminsAndMinerals(
     name="Vitamins and minerals",
     description="The Recommended Dietary Intake (RDI) of vitamins represents the daily nutrient levels that are considered sufficient to meet the needs of most healthy individuals. These guidelines are established to ensure that people receive essential vitamins to maintain good health and prevent deficiencies.",
     objectives=[
-        Objective(nutrient1="vitamin_a", min=3000, max=10000),
+        # µg RAE (the property is in micrograms): 900 µg is the adult RDA, 3000 µg the upper limit.
+        # (Was 3000-10000, i.e. IU: 3000 IU ≈ 900 µg, 10000 IU ≈ 3000 µg.)
+        Objective(nutrient1="vitamin_a", min=900, max=3000),
         Objective(nutrient1="vitamin_b1", min=1.2),
         Objective(nutrient1="vitamin_b2", min=1.3),
         Objective(nutrient1="vitamin_b3", min=16, max=35),

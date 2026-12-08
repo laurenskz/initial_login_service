@@ -190,6 +190,13 @@ class SignUpService(unittest.TestCase):
             "p_omega_3": (False, None, 1, 2.5, None),  # at least 2.5 g a day
         })
 
+    def test_vitamin_a_target_is_in_micrograms(self):
+        self.sign_up(self.EVERY_MEAL)
+        group = next(g.args[0] for g in self.groups.Add.call_args_list
+                     if g.args[0].name == "Vitamins and minerals")
+        vit_a = next(o for o in group.objectives if o.numerator.id == "p_vitamin_a")
+        self.assertEqual((vit_a.min, vit_a.max), (900, 3000))
+
     def test_a_failed_setup_fails_the_call(self):
         self.diets.Add.side_effect = RuntimeError("crud is down")
         context = Mock()
