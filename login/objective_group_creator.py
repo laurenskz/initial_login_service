@@ -62,7 +62,8 @@ class BaseObjectiveGroupCreator(ObjectiveGroupCreator):
                 user=user,
                 concepts=self.concepts,
                 resolver=self.property_resolver,
-                vitamins=self.vitamins)
+                vitamins=self.vitamins,
+                omega_3_min=omega_3_minimum(login.personal.gender))
         ]
 
     @staticmethod
@@ -73,7 +74,8 @@ class BaseObjectiveGroupCreator(ObjectiveGroupCreator):
             application_levels: ApplicationLevels,
             user: UserRef,
             resolver: PropertyByHandleResolver,
-            vitamins: VitaminsAndMinerals
+            vitamins: VitaminsAndMinerals,
+            omega_3_min: float = 1.6
     ) -> List[ObjectiveGroup]:
         macros = ObjectiveGroup(
             name="Macros",
@@ -94,7 +96,7 @@ class BaseObjectiveGroupCreator(ObjectiveGroupCreator):
                                                                      application_levels=application_levels, user=user),
             BaseObjectiveGroupCreator.create_nutrient_targets(vitamins, resolver, application_levels, user),
             BaseObjectiveGroupCreator.create_fats_and_sugars_objective(properties, resolver, application_levels,
-                                                                       user),
+                                                                       user, omega_3_min),
             BaseObjectiveGroupCreator.create_recipe_preferences_objective(properties, application_levels, user)
         ]
         return objective_groups
@@ -135,7 +137,8 @@ class BaseObjectiveGroupCreator(ObjectiveGroupCreator):
                                             application_levels: ApplicationLevels, user: UserRef) -> ObjectiveGroup:
         return ObjectiveGroup(
             name="Recipe preferences",
-            description="We have set the maximum number of recipes you have to make per meal to 1. Feel free to adjust",
+            description="Each meal is one recipe (plus sides), so you never cook several dishes for one meal. "
+                        "This is a rule every plan follows. Feel free to adjust",
             owner=user,
             reward=10.0,
             objectives=[BaseObjectiveGroupCreator.create_recipe_count_requirement(properties, application_levels)]
@@ -159,14 +162,19 @@ class BaseObjectiveGroupCreator(ObjectiveGroupCreator):
             ),
             scaleNumerator=1,
             numeratorConcepts=RequirementConcepts(useAllConcepts=True),
-            reward=1.0
+            reward=1.0,
+            # A rule, not a goal (B14): as a reward the solver traded it away and mixed 2-5 recipes
+            # in one meal. It can always be met (0 recipes is allowed) and it shrinks the model.
+            hard=True,
         )
 
     @staticmethod
     def create_fats_and_sugars_objective(properties: InitProperties, resolver: PropertyByHandleResolver,
-                                         application_levels: ApplicationLevels, user: UserRef) -> ObjectiveGroup:
+                                         application_levels: ApplicationLevels, user: UserRef,
+                                         omega_3_min: float = 1.6) -> ObjectiveGroup:
         """Per day: sugars at most 17% of calories, saturated fat (SFA) at most 10%, polyunsaturated fat
-        (PUFA) at most 9%, and at least 2.5 g omega-3 (ALA + EPA + DHA)."""
+        (PUFA) at most 9%, and at least the adequate intake of omega-3 (1.6 g men, 1.1 g women; the
+        former 2.5 g was missed in nearly every plan, B12)."""
         def max_share_of_kcal(handle: str, max_share: float, kcal_per_gram: float) -> SpecializedRequirement:
             return BaseObjectiveGroupCreator.create_kcal_ratio_requirement(
                 min_percentage=None, max_percentage=max_share, selected_property=resolver.resolve(handle),
@@ -175,7 +183,7 @@ class BaseObjectiveGroupCreator(ObjectiveGroupCreator):
         return ObjectiveGroup(
             name="Fats and sugars",
             description="Limits sugars to 17% of your calories, saturated fat to 10% and polyunsaturated fat to 9%, "
-                        "and asks for at least 2.5 g of omega-3 fatty acids a day. Feel free to adjust.",
+                        f"and asks for at least {omega_3_min:g} g of omega-3 fatty acids a day. Feel free to adjust.",
             owner=user,
             reward=1.0,
             objectives=[
@@ -183,7 +191,7 @@ class BaseObjectiveGroupCreator(ObjectiveGroupCreator):
                 max_share_of_kcal("sfa", 0.10, 9),
                 max_share_of_kcal("pufa", 0.09, 9),
                 BaseObjectiveGroupCreator.create_absolute_requirement(
-                    min_value=2.5, max_value=None, selected_property=resolver.resolve("omega_3"),
+                    min_value=omega_3_min, max_value=None, selected_property=resolver.resolve("omega_3"),
                     application_levels=application_levels),
             ]
         )
@@ -359,3 +367,9 @@ class BaseObjectiveGroupCreator(ObjectiveGroupCreator):
         ]
         return ObjectiveGroup(name=data.name, description=data.description, objectives=nutrient_targets,
                               owner=owner, reward=1.0)
+
+
+def omega_3_minimum(gender) -> float:
+    """Adequate intake of omega-3 (ALA) a day: 1.1 g for women, 1.6 g otherwise (NIH)."""
+    from com.baboea.services.login_service_pb2 import Gender
+    return 1.1 if gender == Gender.female else 1.6
