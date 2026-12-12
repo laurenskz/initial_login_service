@@ -56,16 +56,24 @@ class SimpleSetupDefaults(unittest.TestCase):
         # Whatever the form says, the simple setup does not ask about protein or carbs.
         reqs = BaseBmrUseCase().calculate(
             form(DesiredSetup.simplified, macros=MacroStrategy.keto, proteinStrategy=ProteinStrategy.low_protein))
-        self.assertAlmostEqual(reqs.minProtein, 80 * 1.5 * 0.99)
-        self.assertAlmostEqual(reqs.maxProtein, 80 * 1.5 * 1.05)
+        self.assertAlmostEqual(reqs.minProtein, 80 * 1.5 * 0.95)
+        self.assertAlmostEqual(reqs.maxProtein, 80 * 1.5 * 1.10)
         self.assertEqual((reqs.minCarbPercentage, reqs.maxCarbPercentage), (0.4, 0.65))
         self.assertEqual((reqs.minFatPercentage, reqs.maxFatPercentage), (0.2, 0.35))
 
     def test_advanced_setup_still_uses_the_answers(self):
         reqs = BaseBmrUseCase().calculate(
             form(DesiredSetup.advanced, macros=MacroStrategy.keto, proteinStrategy=ProteinStrategy.high_protein))
-        self.assertAlmostEqual(reqs.minProtein, 80 * 2.5 * 0.99)
+        self.assertAlmostEqual(reqs.minProtein, 80 * 2.5 * 0.95)
         self.assertEqual((reqs.minCarbPercentage, reqs.maxCarbPercentage), (0.0, 0.05))
+
+
+    def test_kcal_window_is_five_percent_each_way(self):
+        # B08: a ±1% window left each meal 10-20 kcal of room and most plans missed it.
+        reqs = BaseBmrUseCase().calculate(form(DesiredSetup.simplified))
+        mid = (reqs.minKcal + reqs.maxKcal) / 2
+        self.assertAlmostEqual(reqs.minKcal / mid, 0.95 / 1.0, places=6)
+        self.assertAlmostEqual(reqs.maxKcal / mid, 1.05, places=6)
 
 
 class SignUpService(unittest.TestCase):
@@ -187,8 +195,56 @@ class SignUpService(unittest.TestCase):
             "p_sugars": (True, "p_kcal", 4, None, 0.17),  # 4 kcal/g: sugar kcal at most 17% of kcal
             "p_sfa": (True, "p_kcal", 9, None, 0.10),
             "p_pufa": (True, "p_kcal", 9, None, 0.09),
-            "p_omega_3": (False, None, 1, 2.5, None),  # at least 2.5 g a day
+            "p_omega_3": (False, None, 1, 1.6, None),  # adequate intake for men (B12: 2.5 g was never met)
         })
+        self.assertIn("1.6 g of omega-3", group.description)
+
+    def test_omega_3_minimum_for_women(self):
+        self.sign_up(self.EVERY_MEAL)
+        self.groups.Add.reset_mock()
+        self.diets.Add.reset_mock()
+        meals = [MealInit(name="Lunch", mealPref=MealStructurePreference.generated)]
+        f = form(DesiredSetup.simplified, meals=meals)
+        f.personal.gender = Gender.female
+        self.service.SetupUser(f, Mock())
+        group = next(g.args[0] for g in self.groups.Add.call_args_list if g.args[0].name == "Fats and sugars")
+        self.assertEqual(next(o.min for o in group.objectives if o.numerator.id == "p_omega_3"), 1.1)
+
+    def test_no_vitamin_d_goal_and_no_placeholder_maximum(self):
+        # B12: food alone gives 0.3-2 µg of the 15 µg, so the goal was missed in every plan.
+        self.sign_up(self.EVERY_MEAL)
+        group = next(g.args[0] for g in self.groups.Add.call_args_list
+                     if g.args[0].name == "Vitamins and minerals")
+        ids = {o.numerator.id for o in group.objectives}
+        self.assertNotIn("p_vitamin_d", ids)
+        self.assertIn("supplement", group.description)
+        self.assertTrue(all(not (o.useMax and o.max > 10000) for o in group.objectives))
+
+    def test_custom_meal_names_are_created_not_dropped(self):
+        # B07: "Second breakfast" and "Night snack" were skipped with only a log line.
+        diet = self.sign_up([("Breakfast", True), ("Second breakfast", True), ("Lunch", False),
+                             ("Night snack", True), ("Elevenses", True), ("Snack", True)])
+        self.assertEqual([m.name for m in self.added_meals],
+                         ["Breakfast", "Second breakfast", "Lunch", "Night snack", "Elevenses", "Snack"])
+        by_name = {m.name: m for m in self.added_meals}
+        self.assertEqual(len(diet.mealSizes.sizes), 6)
+        # A role match keeps the admin meal's settings; an unknown name may use any recipe.
+        self.assertEqual(by_name["Second breakfast"].smartRecipes.minTime, 5)
+        self.assertEqual((by_name["Elevenses"].smartRecipes.minTime, by_name["Elevenses"].smartRecipes.maxTime),
+                         (0, 0))
+        self.assertFalse(by_name["Lunch"].smartRecipes.enabled)
+        self.assertTrue(all(m.owner.id == "152" and m.id == "" for m in self.added_meals))
+
+    def test_admin_meal_for(self):
+        from login.meal_creator import BaseMealCreator as C
+        admin = {"breakfast": "B", "lunch": "L", "dinner": "D", "snacks": "S"}
+        cases = {"Breakfast": ("B", C.EXACT), " lunch ": ("L", C.EXACT), "Second breakfast": ("B", C.ROLE),
+                 "Supper": ("D", C.ROLE), "Snack": ("S", C.ROLE), "Night snack": ("S", C.ROLE),
+                 "Post-workout": ("S", C.ROLE), "Elevenses": ("S", C.OTHER)}
+        for name, want in cases.items():
+            self.assertEqual(C.admin_meal_for(name, admin), want, name)
+        self.assertEqual(C.admin_meal_for("Elevenses", {"lunch": "L"}), ("L", C.OTHER))
+        self.assertEqual(C.admin_meal_for("x", {}), (None, C.OTHER))
 
     def test_vitamin_a_target_is_in_micrograms(self):
         self.sign_up(self.EVERY_MEAL)

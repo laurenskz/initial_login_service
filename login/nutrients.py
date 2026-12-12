@@ -18,7 +18,7 @@ class VitaminsAndMinerals:
 
 NUTRIENT_DATA = VitaminsAndMinerals(
     name="Vitamins and minerals",
-    description="The Recommended Dietary Intake (RDI) of vitamins represents the daily nutrient levels that are considered sufficient to meet the needs of most healthy individuals. These guidelines are established to ensure that people receive essential vitamins to maintain good health and prevent deficiencies.",
+    description="The Recommended Dietary Intake (RDI) of vitamins represents the daily nutrient levels that are considered sufficient to meet the needs of most healthy individuals. These guidelines are established to ensure that people receive essential vitamins to maintain good health and prevent deficiencies. Vitamin D is not planned: food alone rarely gives the 15 µg a day you need, so most people rely on sunlight or a supplement.",
     objectives=[
         # µg RAE (the property is in micrograms): 900 µg is the adult RDA, 3000 µg the upper limit.
         # (Was 3000-10000, i.e. IU: 3000 IU ≈ 900 µg, 10000 IU ≈ 3000 µg.)
@@ -31,9 +31,11 @@ NUTRIENT_DATA = VitaminsAndMinerals(
         Objective(nutrient1="vitamin_b9", min=200, max=1000),
         Objective(nutrient1="vitamin_b12", min=2.4),
         Objective(nutrient1="vitamin_c", min=90, max=2000),
-        Objective(nutrient1="vitamin_d", min=15, max=100),
+        # Vitamin D is left out: the catalog's recipes reach 0.3-2 µg of the 15 µg RDA (only fatty fish
+        # and eggs have any), so it was missed in every plan (B12). Most people need sun or a supplement;
+        # the description says so.
         Objective(nutrient1="vitamin_e", min=15, max=1000),
-        Objective(nutrient1="vitamin_k", min=120, max=9999),
+        Objective(nutrient1="vitamin_k", min=120),
         Objective(nutrient1="calcium", min=1000, max=2500),
         Objective(nutrient1="copper", min=900, max=10000),
         Objective(nutrient1="iron", min=18, max=45),
