@@ -235,6 +235,14 @@ class SignUpService(unittest.TestCase):
         self.assertFalse(by_name["Lunch"].smartRecipes.enabled)
         self.assertTrue(all(m.owner.id == "152" and m.id == "" for m in self.added_meals))
 
+    def test_one_recipe_per_meal_is_a_rule(self):
+        # B14: as a soft goal it was traded away; plans mixed 2-5 recipes in one meal.
+        self.sign_up(self.EVERY_MEAL)
+        group = next(g.args[0] for g in self.groups.Add.call_args_list if g.args[0].name == "Recipe preferences")
+        (o,) = group.objectives
+        self.assertEqual((o.numerator.id, o.useMax, o.max, o.applicationLevel.id, o.hard),
+                         ("p_recipe_count", True, 1, "meal", True))
+
     def test_admin_meal_for(self):
         from login.meal_creator import BaseMealCreator as C
         admin = {"breakfast": "B", "lunch": "L", "dinner": "D", "snacks": "S"}

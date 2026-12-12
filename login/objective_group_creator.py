@@ -137,7 +137,8 @@ class BaseObjectiveGroupCreator(ObjectiveGroupCreator):
                                             application_levels: ApplicationLevels, user: UserRef) -> ObjectiveGroup:
         return ObjectiveGroup(
             name="Recipe preferences",
-            description="We have set the maximum number of recipes you have to make per meal to 1. Feel free to adjust",
+            description="Each meal is one recipe (plus sides), so you never cook several dishes for one meal. "
+                        "This is a rule every plan follows. Feel free to adjust",
             owner=user,
             reward=10.0,
             objectives=[BaseObjectiveGroupCreator.create_recipe_count_requirement(properties, application_levels)]
@@ -161,7 +162,10 @@ class BaseObjectiveGroupCreator(ObjectiveGroupCreator):
             ),
             scaleNumerator=1,
             numeratorConcepts=RequirementConcepts(useAllConcepts=True),
-            reward=1.0
+            reward=1.0,
+            # A rule, not a goal (B14): as a reward the solver traded it away and mixed 2-5 recipes
+            # in one meal. It can always be met (0 recipes is allowed) and it shrinks the model.
+            hard=True,
         )
 
     @staticmethod
