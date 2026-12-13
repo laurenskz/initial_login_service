@@ -77,10 +77,12 @@ class BaseBmrUseCase(BmrUseCase):
         protein = SIMPLE_SETUP_PROTEIN_G_PER_KG * bw if simple else grams_of_protein[form.proteinStrategy]
         minCarb, maxCarb = carb_percentages[macros]
         minFat, maxFat = fat_percentages[macros]
-        minProtein, maxProtein = protein * 0.99, protein * 1.05
+        # Energy-need estimates are ±10% at best, so a ±1% window only makes plans miss it (B08):
+        # ±5% for kcal, -5%/+10% for protein.
+        minProtein, maxProtein = protein * PROTEIN_MARGIN[0], protein * PROTEIN_MARGIN[1]
         return UserReqs(
-            minKcal=kcal * 0.99,
-            maxKcal=kcal * 1.01,
+            minKcal=kcal * KCAL_MARGIN[0],
+            maxKcal=kcal * KCAL_MARGIN[1],
             minProtein=minProtein,
             maxProtein=maxProtein,
             minCarbPercentage=minCarb,
@@ -90,6 +92,10 @@ class BaseBmrUseCase(BmrUseCase):
             minFatPercentage=minFat,
             maxFatPercentage=maxFat
         )
+
+
+KCAL_MARGIN = (0.95, 1.05)
+PROTEIN_MARGIN = (0.95, 1.10)
 
 
 def calculate_bmr(height_cm: float, weight_kg: float, activity_level: ActivityLevel, gender: Gender, age: int,

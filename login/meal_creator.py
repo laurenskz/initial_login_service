@@ -100,6 +100,48 @@ class BaseMealCreator(MealCreator):
         meal.smartRecipes.enabled = init.smart.enabled
         return meal
 
+    # A custom meal name is matched to the admin meal it is most like, by these words (B07):
+    # "Second breakfast" plans like Breakfast, "Night snack" like Snacks.
+    ROLE_WORDS = [
+        ("breakfast", ("breakfast", "brunch", "morning", "ontbijt")),
+        ("lunch", ("lunch", "midday", "noon")),
+        ("dinner", ("dinner", "supper", "evening", "diner", "avondeten")),
+        ("snacks", ("snack", "workout", "night", "tea", "dessert", "shake", "bedtime")),
+    ]
+
+    EXACT, ROLE, OTHER = "exact", "role", "other"
+
+    @staticmethod
+    def admin_meal_for(name: str, admin_meals: Dict[str, ClientMealSize]):
+        """(admin meal, match) for a sign-up meal name: the admin meal with that name (EXACT), else
+        the one whose role words the name contains (ROLE), else the snack meal or any meal (OTHER)."""
+        key = name.strip().lower()
+        if key in admin_meals:
+            return admin_meals[key], BaseMealCreator.EXACT
+        for role, words in BaseMealCreator.ROLE_WORDS:
+            if any(w in key for w in words):
+                for admin_name, admin in admin_meals.items():
+                    if role.rstrip("s") in admin_name:
+                        return admin, BaseMealCreator.ROLE
+        fallback = next((a for n, a in admin_meals.items() if "snack" in n), None)
+        return (fallback or next(iter(admin_meals.values()), None)), BaseMealCreator.OTHER
+
+    def copy_custom_meal(self, user: UserRef, admin_meal_ref: MealRef, init: MealInit, keep_categories: bool) -> MealRef:
+        """A meal the admin diet doesn't have: a copy of the most similar admin meal under the user's
+        own name. Without a role match it may use any recipe (no category, no time limit)."""
+        admin_meal: Meal = self.meal_service.Get(GetRequest(id=admin_meal_ref.id))
+        meal = Meal()
+        meal.CopyFrom(admin_meal)
+        meal.owner.CopyFrom(user)
+        meal.id = ""
+        meal.name = init.name.strip()
+        if not keep_categories:
+            del meal.smartRecipes.categories[:]
+            meal.smartRecipes.minTime = 0
+            meal.smartRecipes.maxTime = 0
+        BaseMealCreator.apply_choice(meal, init)
+        return MealRef(id=self.meal_service.Add(meal).id)
+
     def create_meals(self, user: UserRef, login: InitialLoginForm,
                      admin_diet: UserDietDefinition) -> Iterable[ClientMealSize]:
         # The admin's meals by name, with the admin's size for each (dinner bigger, snacks smaller).
@@ -111,17 +153,27 @@ class BaseMealCreator(MealCreator):
         for m in login.meals:
             if m.mealPref == MealStructurePreference.disable:
                 continue
-            admin = admin_meals.get(m.name.strip().lower())
-            if m.mealPref == MealStructurePreference.generated and admin is not None:
-                result.append(ClientMealSize(
-                    meal=self.copy_meal_from_admin_diet(user, admin.meal, m),
-                    size=admin.size or self.meal_sizes[m.mealSize]
-                ))
-            elif m.mealPref == MealStructurePreference.ownRecipe:
+            if m.mealPref == MealStructurePreference.ownRecipe:
                 result.append(ClientMealSize(
                     meal=self.meal_based_on_template(user, m),
                     size=self.meal_sizes[m.mealSize]
                 ))
+                continue
+            if not m.name.strip():
+                logger.warning("Sign-up meal without a name: skipped")
+                continue
+            admin, match = BaseMealCreator.admin_meal_for(m.name, admin_meals)
+            if admin is None:
+                raise ValueError("The admin diet has no meals to copy")
+            if match == BaseMealCreator.EXACT:
+                result.append(ClientMealSize(
+                    meal=self.copy_meal_from_admin_diet(user, admin.meal, m),
+                    size=admin.size or self.meal_sizes[m.mealSize]
+                ))
             else:
-                logger.warning(f"Sign-up meal '{m.name}' is not one of the admin's meals: skipped")
+                logger.info(f"Sign-up meal '{m.name}' is not an admin meal: planned like meal {admin.meal.id} ({match})")
+                result.append(ClientMealSize(
+                    meal=self.copy_custom_meal(user, admin.meal, m, keep_categories=match == BaseMealCreator.ROLE),
+                    size=self.meal_sizes[m.mealSize]
+                ))
         return result
