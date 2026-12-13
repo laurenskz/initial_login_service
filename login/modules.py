@@ -17,6 +17,7 @@ from com.baboea.services.concept_service_pb2_grpc import ConceptServiceStub
 from com.baboea.services.concept_tag_service_pb2_grpc import ConceptTagServiceStub
 from com.baboea.services.curated_diet_service_pb2_grpc import CuratedDietServiceStub
 from com.baboea.services.diet_service_pb2_grpc import UserDietServiceStub
+from com.baboea.services.diet_block_service_pb2_grpc import DietBlockServiceStub
 from com.baboea.services.login_service_pb2_grpc import UserInitServiceServicer
 from com.baboea.services.meal_plan_day_service_pb2_grpc import MealPlanDayServiceStub
 from com.baboea.services.meal_service_pb2_grpc import MealServiceStub
@@ -181,6 +182,11 @@ class NetworkingModule(Module):
         return Locations(
             crud_address=os.getenv("CRUD_SERVICE_URL") or "localhost:50052"
         )
+
+    @provider
+    @singleton
+    def provide_diet_block_stub(self, locations: Locations) -> DietBlockServiceStub:
+        return DietBlockServiceStub(make_channel(locations.crud_address))
 
     @provider
     @singleton
