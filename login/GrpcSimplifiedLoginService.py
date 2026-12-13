@@ -17,6 +17,7 @@ from com.baboea.services.login_service_pb2 import InitialLoginForm
 from com.baboea.services.login_service_pb2_grpc import UserInitServiceServicer
 from com.baboea.services.user_service_pb2_grpc import UserServiceStub
 from login.dependencies import InitProperties, AdminDiet, Concepts
+from login.diet_blocks import DietBlockApplier
 from login.simplified_setup import ObjectiveGroupCreator, MealCreator, DayCreator
 
 
@@ -34,6 +35,7 @@ class GrpcSimplifiedLoginService(UserInitServiceServicer):
                  admin_diet: AdminDiet,
                  props: InitProperties,
                  concepts: Concepts,
+                 diet_blocks: DietBlockApplier,
                  ):
         super().__init__()
         self.user_diet_service = user_diet_service
@@ -45,6 +47,7 @@ class GrpcSimplifiedLoginService(UserInitServiceServicer):
         self.admin_diet = admin_diet
         self.props = props
         self.concepts = concepts
+        self.diet_blocks = diet_blocks
 
     def SetupUser(self, request: InitialLoginForm, context):
         try:
@@ -77,6 +80,9 @@ class GrpcSimplifiedLoginService(UserInitServiceServicer):
                 concepts=self.concepts,
             )
         )
+        # Last, on the finished plan: the blocks change the diet and objectives created above.
+        # A block that can't be applied fails the sign-up: a vegan must not get meat silently.
+        self.diet_blocks.apply(user, request)
         return user
 
     def load_curated_diet(self, request: InitialLoginForm) -> CuratedDiet:

@@ -11,6 +11,9 @@ from com.baboea.services.concept_service_pb2_grpc import ConceptServiceStub
 from com.baboea.services.concept_tag_service_pb2_grpc import ConceptTagServiceStub
 from com.baboea.services.curated_diet_service_pb2_grpc import CuratedDietServiceStub
 from com.baboea.services.diet_service_pb2_grpc import UserDietServiceStub
+from com.baboea.services.diet_block_service_pb2_grpc import DietBlockServiceStub
+from com.baboea.models.diet_block_pb2 import DietBlockRef
+from com.baboea.services.diet_block_service_pb2 import DietBlockApplyResponse
 from com.baboea.services.login_service_pb2 import MealStructurePreference, MealSize
 from com.baboea.services.login_service_pb2_grpc import UserInitServiceServicer
 from com.baboea.services.meal_plan_day_service_pb2_grpc import MealPlanDayServiceStub
@@ -107,6 +110,7 @@ class SignUpService(unittest.TestCase):
         self.diets.Add.side_effect = add
         self.groups.Add.side_effect = add
         self.days.Add.side_effect = add
+        self.blocks = Mock()
         concept_ids = {"root": "1", "fat": "623", "pantry": "2", "water": "3", "fruit": "4", "vegetable": "5",
                        "supplements": "660"}
         concept_stub = Mock()
@@ -121,7 +125,7 @@ class SignUpService(unittest.TestCase):
                  UserDietServiceStub: self.diets, CuratedDietServiceStub: self.curated,
                  MealPlanDayServiceStub: self.days, ConceptServiceStub: concept_stub,
                  PropertyServiceStub: by_handle, ApplicationLevelServiceStub: levels, ConceptTagServiceStub: tags,
-                 ImprovedTemplateRecipeServiceStub: Mock(), RecipeServiceStub: Mock()}
+                 ImprovedTemplateRecipeServiceStub: Mock(), RecipeServiceStub: Mock(), DietBlockServiceStub: self.blocks}
 
         class FakeBackend(Module):
             def configure(self, binder):
@@ -162,6 +166,30 @@ class SignUpService(unittest.TestCase):
         self.assertEqual({k: (v.min, v.max, v.step) for k, v in diet.portionSizes.conceptValues.items()},
                          {"1": (100, 310, 15), "623": (10, 700, 15)})
         self.assertEqual(len(diet.objectiveGroups), 5)
+
+    def test_no_diet_blocks_ticked_no_call(self):
+        self.sign_up(self.EVERY_MEAL)
+        self.blocks.Apply.assert_not_called()
+
+    def test_ticked_diet_blocks_are_applied_after_the_diet_exists(self):
+        calls = []
+        self.diets.Add.side_effect = lambda e: (calls.append("diet"), AddResponse(id="900"))[1]
+        self.blocks.Apply.side_effect = lambda r: (calls.append("blocks"), DietBlockApplyResponse())[1]
+        self.sign_up(self.EVERY_MEAL, dietBlocks=[DietBlockRef(id="2"), DietBlockRef(id="7")])
+        request = self.blocks.Apply.call_args.args[0]
+        self.assertEqual(calls, ["diet", "blocks"])
+        self.assertEqual([b.id for b in request.blocks], ["2", "7"])
+        self.assertEqual(request.user.id, "152")
+        self.assertGreater(request.context.weightKg, 0)
+        self.assertGreater(request.context.kcal, 1000)
+
+    def test_a_block_that_fails_fails_the_sign_up(self):
+        self.blocks.Apply.side_effect = RuntimeError("Vegan, operation 1: the user has no diet")
+        context = Mock()
+        self.service.SetupUser(form(DesiredSetup.simplified, meals=[MealInit(name="Lunch")],
+                                    dietBlocks=[DietBlockRef(id="2")]), context)
+        context.abort.assert_called_once()
+        self.assertIn("Vegan", context.abort.call_args.args[1])
 
     def test_the_whole_food_tree_is_allowed_except_supplements(self):
         diet = self.sign_up(self.EVERY_MEAL)
