@@ -132,9 +132,11 @@ class SignUpService(unittest.TestCase):
         self.service = Injector([ObjectiveModule(), UseCaseModule(), DataModule(), CreatorModule(),
                                  FakeBackend()]).get(UserInitServiceServicer)
 
-    def sign_up(self, choices, **kw):
-        """choices: (meal name, surprise me) per meal, as the app sends them."""
-        meals = [MealInit(name=n, mealPref=MealStructurePreference.generated, mealSize=MealSize.normal,
+    def sign_up(self, choices, usual=frozenset(), **kw):
+        """choices: (meal name, surprise me) per meal, as the app sends them; usual: meals with
+        "My usual" (mealPref ownRecipe without ingredients)."""
+        meals = [MealInit(name=n, mealPref=MealStructurePreference.ownRecipe if n in usual
+                          else MealStructurePreference.generated, mealSize=MealSize.normal,
                           smart=SmartRecipePreferences(enabled=surprise)) for n, surprise in choices]
         self.service.SetupUser(form(DesiredSetup.simplified, meals=meals, **kw), Mock())
         self.diets.Add.assert_called_once()
@@ -149,6 +151,17 @@ class SignUpService(unittest.TestCase):
                           ("Dinner", False, "152", ""), ("Snacks", True, "152", "")])
         # The admin's other smart-recipe settings are kept.
         self.assertEqual({m.smartRecipes.minTime for m in self.added_meals}, {5})
+
+    def test_my_usual_plans_only_from_simple_recipes(self):
+        self.sign_up([("Breakfast", True), ("Lunch", True), ("Dinner", True), ("Snacks", True)],
+                     usual={"Breakfast", "Snacks"})
+        meals = {m.name: m for m in self.added_meals}
+        self.assertFalse(meals["Breakfast"].smartRecipes.enabled)
+        self.assertFalse(meals["Snacks"].smartRecipes.enabled)
+        self.assertEqual(list(meals["Breakfast"].templateRecipes), [])
+        self.assertTrue(meals["Lunch"].smartRecipes.enabled)
+        # the admin's other smart-recipe settings stay, for a later "Surprise me"
+        self.assertEqual(meals["Snacks"].smartRecipes.minTime, 5)
 
     def test_the_diet_has_meal_sizes_balancing_properties_and_portions(self):
         diet = self.sign_up(self.EVERY_MEAL)
