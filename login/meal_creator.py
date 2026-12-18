@@ -96,8 +96,17 @@ class BaseMealCreator(MealCreator):
     def apply_choice(meal: Meal, init: MealInit) -> Meal:
         """The sign-up choice for this meal: "Surprise me" (smart.enabled) lets the planner find
         recipes for it (smart recipes on); "Pick recipes" turns smart recipes off, so the meal is
-        planned only from the recipes the user picks. The admin's other smart-recipe settings stay."""
+        planned only from the recipes the user picks. The admin's other smart-recipe settings stay.
+
+        "My usual" (mealPref ownRecipe, no ingredients) is planned only from the simple recipes
+        (fixed amounts of what the user already eats) they add right after sign-up: smart recipes
+        off and the admin's template recipes left out. The app falls back to "Surprise me" when
+        the user adds none."""
         meal.smartRecipes.enabled = init.smart.enabled
+        if init.mealPref == MealStructurePreference.ownRecipe and not init.ownRecipeIngredients:
+            meal.smartRecipes.enabled = False
+            del meal.templateRecipes[:]
+            del meal.recipes[:]
         return meal
 
     # A custom meal name is matched to the admin meal it is most like, by these words (B07):
@@ -156,7 +165,9 @@ class BaseMealCreator(MealCreator):
         for m in login.meals:
             if m.mealPref == MealStructurePreference.disable:
                 continue
-            if m.mealPref == MealStructurePreference.ownRecipe:
+            if m.mealPref == MealStructurePreference.ownRecipe and m.ownRecipeIngredients:
+                # The old flow: a fixed recipe from the ingredients the user entered. Without
+                # ingredients ("My usual") the meal is made like the others; see apply_choice.
                 result.append(ClientMealSize(
                     meal=self.meal_based_on_template(user, m),
                     size=self.meal_sizes[m.mealSize]
