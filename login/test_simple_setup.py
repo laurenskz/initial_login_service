@@ -248,7 +248,10 @@ class SignUpService(unittest.TestCase):
         admin = {"breakfast": "B", "lunch": "L", "dinner": "D", "snacks": "S"}
         cases = {"Breakfast": ("B", C.EXACT), " lunch ": ("L", C.EXACT), "Second breakfast": ("B", C.ROLE),
                  "Supper": ("D", C.ROLE), "Snack": ("S", C.ROLE), "Night snack": ("S", C.ROLE),
-                 "Post-workout": ("S", C.ROLE), "Elevenses": ("S", C.OTHER)}
+                 "Post-workout": ("S", C.ROLE), "Elevenses": ("S", C.OTHER),
+                 # The app's default meal names in Dutch.
+                 "Ontbijt": ("B", C.ROLE), "Lunch": ("L", C.EXACT), "Avondeten": ("D", C.ROLE),
+                 "Tussendoortjes": ("S", C.ROLE), "Middageten": ("L", C.ROLE)}
         for name, want in cases.items():
             self.assertEqual(C.admin_meal_for(name, admin), want, name)
         self.assertEqual(C.admin_meal_for("Elevenses", {"lunch": "L"}), ("L", C.OTHER))

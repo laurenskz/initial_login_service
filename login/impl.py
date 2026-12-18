@@ -263,7 +263,7 @@ class GrpcLoginService(UserInitServiceServicer):
             owner=user,
             smartRecipes=GrpcLoginService.infer_meal_smart_recipe(meal, concepts),
             concepts=GrpcLoginService.infer_meal_sides(meal, concepts, tags),
-            balanced=meal.name in ["Breakfast", "Lunch", "Dinner"]
+            balanced=meal.name in ["Breakfast", "Lunch", "Dinner", "Ontbijt", "Avondeten"]
         )
 
     def create_days(self, user: UserRef, all_meal_refs: List[MealRef]):
