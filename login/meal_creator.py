@@ -110,12 +110,15 @@ class BaseMealCreator(MealCreator):
         return meal
 
     # A custom meal name is matched to the admin meal it is most like, by these words (B07):
-    # "Second breakfast" plans like Breakfast, "Night snack" like Snacks.
+    # "Second breakfast" plans like Breakfast, "Night snack" like Snacks. The Dutch words are
+    # the names the app gives the default meals in Dutch (Ontbijt, Lunch, Avondeten,
+    # Tussendoortjes). Dinner comes before Snacks, so "Avondeten" is dinner, not an evening snack.
     ROLE_WORDS = [
         ("breakfast", ("breakfast", "brunch", "morning", "ontbijt")),
-        ("lunch", ("lunch", "midday", "noon")),
-        ("dinner", ("dinner", "supper", "evening", "diner", "avondeten")),
-        ("snacks", ("snack", "workout", "night", "tea", "dessert", "shake", "bedtime")),
+        ("lunch", ("lunch", "midday", "noon", "middag")),
+        ("dinner", ("dinner", "supper", "evening", "diner", "avondeten", "avondmaal")),
+        ("snacks", ("snack", "workout", "night", "tea", "dessert", "shake", "bedtime",
+                    "tussendoor", "training")),
     ]
 
     EXACT, ROLE, OTHER = "exact", "role", "other"
