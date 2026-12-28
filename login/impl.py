@@ -228,7 +228,9 @@ class GrpcLoginService(UserInitServiceServicer):
 
     @staticmethod
     def selected_concepts_without_root(meal: MealInit, concepts: Concepts) -> Dict[str, bool]:
-        selected_items = {k: v for k, v in meal.sideDishes.conceptValues.items()}
+        # sideDishes lists the side foods the user chose (SimplifiedSideFoodOption); each one's
+        # concept is allowed, the rest of the food tree not.
+        selected_items = {o.concept.id: True for o in meal.sideDishes if o.concept.id}
         return {concepts.root.id: False, **selected_items}
 
     @staticmethod

@@ -100,14 +100,24 @@ class BaseMealCreator(MealCreator):
 
         "My usual" (mealPref ownRecipe, no ingredients) is planned only from the simple recipes
         (fixed amounts of what the user already eats) they add right after sign-up: smart recipes
-        off and the admin's template recipes left out. The app falls back to "Surprise me" when
-        the user adds none."""
+        off and the admin's template recipes left out. A usual breakfast, lunch or dinner also gets
+        none of the admin's default snack boxes: the user's own food is the meal, not padded with
+        fruit, yogurt or a drink they didn't ask for. A snack meal keeps them: snacks are planned
+        from snack boxes (the app sets the ones the user picks right after sign-up)."""
         meal.smartRecipes.enabled = init.smart.enabled
         if init.mealPref == MealStructurePreference.ownRecipe and not init.ownRecipeIngredients:
             meal.smartRecipes.enabled = False
             del meal.templateRecipes[:]
             del meal.recipes[:]
+            if not BaseMealCreator.is_snack_meal(init.name):
+                del meal.snackBoxes[:]
         return meal
+
+    @staticmethod
+    def is_snack_meal(name: str) -> bool:
+        """Whether a meal name is a snack meal ("Snacks", "Afternoon snack", "Tussendoortjes")."""
+        key = name.strip().lower()
+        return any(w in key for w in dict(BaseMealCreator.ROLE_WORDS)["snacks"])
 
     # A custom meal name is matched to the admin meal it is most like, by these words (B07):
     # "Second breakfast" plans like Breakfast, "Night snack" like Snacks. The Dutch words are

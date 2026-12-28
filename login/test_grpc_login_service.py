@@ -10,7 +10,8 @@ from com.baboea.models.curated_diet_pb2 import CuratedDiet
 from com.baboea.models.diet_pb2 import UserDietDefinition
 from com.baboea.models.food_pb2 import FoodRef, Tag
 from com.baboea.models.localized_pb2 import LocalizedString, LocalizedStringValue
-from com.baboea.models.meal_pb2 import MealRef, SmartRecipePreferences, SmartRecipeAccuracyPreference
+from com.baboea.models.meal_pb2 import MealRef, SmartRecipePreferences, SmartRecipeAccuracyPreference, \
+    SimplifiedSideFoodOption
 from com.baboea.models.objectivegroup_pb2 import ObjectiveGroupRef, ApplicationLevelRef
 from com.baboea.models.property_pb2 import PropertyRef
 from com.baboea.models.recipes_pb2 import QuantifiedRecipeIngredient, RecipeCategoryRef, RecipeCuisineRef, RecipeRef
@@ -257,18 +258,12 @@ class TestGrpcLoginService(unittest.TestCase):
     def test_infer_meal_sides(self):
         meal = MealInit(
             name="Lunch",
-            sideDishes=BoolConceptValues(
-                conceptValues={
-                    "salad_concept_id": True,
-                    "bread_concept_id": False
-                }
-            )
+            sideDishes=[SimplifiedSideFoodOption(concept=ConceptRef(id="salad_concept_id"), maxCount=1)]
         )
         sides = GrpcLoginService.infer_meal_sides(meal, self.concepts, self.tags)
         expected_concept_values = {
             self.concepts.root.id: False,
             "salad_concept_id": True,
-            "bread_concept_id": False
         }
         self.assertEqual(sides.conceptValues, expected_concept_values)
         self.assertEqual(sides.tagPreferences[0].tag, self.tags.side_dish)
@@ -291,11 +286,7 @@ class TestGrpcLoginService(unittest.TestCase):
                     conceptValues={"x": True}
                 )
             ),
-            sideDishes=BoolConceptValues(
-                conceptValues={
-                    "vegetable_concept_id": True
-                }
-            ),
+            sideDishes=[SimplifiedSideFoodOption(concept=ConceptRef(id="vegetable_concept_id"), maxCount=1)],
             mealSize=MealSize.normal
         )
 
