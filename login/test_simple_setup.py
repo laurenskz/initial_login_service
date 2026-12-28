@@ -29,6 +29,7 @@ from login.modules import ObjectiveModule, UseCaseModule, DataModule, CreatorMod
 from com.baboea.models.curated_diet_pb2 import CuratedDiet, CuratedDietRef
 from com.baboea.models.diet_pb2 import UserDietDefinition, MealSizes, ClientMealSize
 from com.baboea.models.meal_pb2 import Meal, MealRef, SmartRecipePreferences
+from com.baboea.models.snack_box_pb2 import MealSnackBox, SnackBoxRef
 from com.baboea.models.users_pb2 import UserRef
 from com.baboea.services.base_pb2 import AddResponse, GetRequest
 from com.baboea.services.login_service_pb2 import InitialLoginForm, MealInit, PersonalData, DesiredSetup, \
@@ -97,7 +98,8 @@ class SignUpService(unittest.TestCase):
 
         self.meals.Get.side_effect = lambda r: Meal(
             id=r.id, name=self.ADMIN_MEALS[r.id][0],
-            smartRecipes=SmartRecipePreferences(enabled=self.ADMIN_MEALS[r.id][2], minTime=5))
+            smartRecipes=SmartRecipePreferences(enabled=self.ADMIN_MEALS[r.id][2], minTime=5),
+            snackBoxes=[MealSnackBox(box=SnackBoxRef(id="fruit"), maxCount=1)])
         self.meals.Add.side_effect = add_meal
         self.users.FindByHandle.return_value = User(id="22")
         self.users.Add.return_value = AddResponse(id="152")
@@ -166,6 +168,22 @@ class SignUpService(unittest.TestCase):
         self.assertTrue(meals["Lunch"].smartRecipes.enabled)
         # the admin's other smart-recipe settings stay, for a later "Surprise me"
         self.assertEqual(meals["Snacks"].smartRecipes.minTime, 5)
+
+    def test_my_usual_main_meal_gets_no_default_snack_boxes(self):
+        # A usual breakfast is the user's own food; it isn't padded with the admin's default
+        # fruit/yogurt/drink boxes. The snack meal keeps them (snacks come from boxes), and a
+        # "Surprise me" meal keeps the admin defaults too.
+        self.sign_up(self.EVERY_MEAL, usual={"Breakfast", "Snacks"})
+        boxes = {m.name: [b.box.id for b in m.snackBoxes] for m in self.added_meals}
+        self.assertEqual(boxes, {"Breakfast": [], "Lunch": ["fruit"], "Dinner": ["fruit"],
+                                 "Snacks": ["fruit"]})
+
+    def test_is_snack_meal(self):
+        from login.meal_creator import BaseMealCreator
+        for name in ["Snacks", "Afternoon snack", "Tussendoortjes", "Night snack"]:
+            self.assertTrue(BaseMealCreator.is_snack_meal(name), name)
+        for name in ["Breakfast", "Lunch", "Dinner", "Avondeten"]:
+            self.assertFalse(BaseMealCreator.is_snack_meal(name), name)
 
     def test_the_diet_has_meal_sizes_balancing_properties_and_portions(self):
         diet = self.sign_up(self.EVERY_MEAL)
