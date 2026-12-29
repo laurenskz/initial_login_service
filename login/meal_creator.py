@@ -19,6 +19,7 @@ from com.baboea.services.meal_service_pb2_grpc import MealServiceStub
 from com.baboea.services.template_recipe_service_pb2_grpc import ImprovedTemplateRecipeServiceStub
 from login.dependencies import Concepts
 from login.simplified_setup import MealCreator
+from login.channels import parallel_map
 
 
 class BaseMealCreator(MealCreator):
@@ -39,8 +40,10 @@ class BaseMealCreator(MealCreator):
         self.meal_service = meal_service
         self.concepts = concepts
 
-    def copy_meal_from_admin_diet(self, user: UserRef, admin_meal_ref: MealRef, init: MealInit) -> MealRef:
-        admin_meal: Meal = self.meal_service.Get(GetRequest(id=admin_meal_ref.id))
+    def copy_meal_from_admin_diet(self, user: UserRef, admin_meal_ref: MealRef, init: MealInit,
+                                  admin_meal: Meal = None) -> MealRef:
+        if admin_meal is None:
+            admin_meal = self.meal_service.Get(GetRequest(id=admin_meal_ref.id))
         meal = Meal()
         meal.CopyFrom(admin_meal)
         meal.owner.CopyFrom(user)
@@ -148,10 +151,12 @@ class BaseMealCreator(MealCreator):
         fallback = next((a for n, a in admin_meals.items() if "snack" in n), None)
         return (fallback or next(iter(admin_meals.values()), None)), BaseMealCreator.OTHER
 
-    def copy_custom_meal(self, user: UserRef, admin_meal_ref: MealRef, init: MealInit, keep_categories: bool) -> MealRef:
+    def copy_custom_meal(self, user: UserRef, admin_meal_ref: MealRef, init: MealInit, keep_categories: bool,
+                         admin_meal: Meal = None) -> MealRef:
         """A meal the admin diet doesn't have: a copy of the most similar admin meal under the user's
         own name. Without a role match it may use any recipe (no category, no time limit)."""
-        admin_meal: Meal = self.meal_service.Get(GetRequest(id=admin_meal_ref.id))
+        if admin_meal is None:
+            admin_meal = self.meal_service.Get(GetRequest(id=admin_meal_ref.id))
         meal = Meal()
         meal.CopyFrom(admin_meal)
         meal.owner.CopyFrom(user)
@@ -166,38 +171,43 @@ class BaseMealCreator(MealCreator):
 
     def create_meals(self, user: UserRef, login: InitialLoginForm,
                      admin_diet: UserDietDefinition) -> Iterable[ClientMealSize]:
-        # The admin's meals by name, with the admin's size for each (dinner bigger, snacks smaller).
+        # The admin's meals, each fetched once and all at the same time, by name, with the admin's
+        # size for each (dinner bigger, snacks smaller).
+        sizes = list(admin_diet.mealSizes.sizes)
+        fetched = parallel_map(lambda s: self.meal_service.Get(GetRequest(id=s.meal.id)), sizes)
         admin_meals: Dict[str, ClientMealSize] = {}
-        for s in admin_diet.mealSizes.sizes:
-            admin_meal: Meal = self.meal_service.Get(GetRequest(id=s.meal.id))
+        admin_meal_by_id: Dict[str, Meal] = {}
+        for s, admin_meal in zip(sizes, fetched):
             admin_meals[admin_meal.name.strip().lower()] = s
-        result = []
-        for m in login.meals:
+            admin_meal_by_id[s.meal.id] = admin_meal
+
+        def create(m: MealInit):
             if m.mealPref == MealStructurePreference.disable:
-                continue
+                return None
             if m.mealPref == MealStructurePreference.ownRecipe and m.ownRecipeIngredients:
                 # The old flow: a fixed recipe from the ingredients the user entered. Without
                 # ingredients ("My usual") the meal is made like the others; see apply_choice.
-                result.append(ClientMealSize(
+                return ClientMealSize(
                     meal=self.meal_based_on_template(user, m),
                     size=self.meal_sizes[m.mealSize]
-                ))
-                continue
+                )
             if not m.name.strip():
                 logger.warning("Sign-up meal without a name: skipped")
-                continue
+                return None
             admin, match = BaseMealCreator.admin_meal_for(m.name, admin_meals)
             if admin is None:
                 raise ValueError("The admin diet has no meals to copy")
             if match == BaseMealCreator.EXACT:
-                result.append(ClientMealSize(
-                    meal=self.copy_meal_from_admin_diet(user, admin.meal, m),
+                return ClientMealSize(
+                    meal=self.copy_meal_from_admin_diet(user, admin.meal, m, admin_meal_by_id.get(admin.meal.id)),
                     size=admin.size or self.meal_sizes[m.mealSize]
-                ))
-            else:
-                logger.info(f"Sign-up meal '{m.name}' is not an admin meal: planned like meal {admin.meal.id} ({match})")
-                result.append(ClientMealSize(
-                    meal=self.copy_custom_meal(user, admin.meal, m, keep_categories=match == BaseMealCreator.ROLE),
-                    size=self.meal_sizes[m.mealSize]
-                ))
-        return result
+                )
+            logger.info(f"Sign-up meal '{m.name}' is not an admin meal: planned like meal {admin.meal.id} ({match})")
+            return ClientMealSize(
+                meal=self.copy_custom_meal(user, admin.meal, m, keep_categories=match == BaseMealCreator.ROLE,
+                                           admin_meal=admin_meal_by_id.get(admin.meal.id)),
+                size=self.meal_sizes[m.mealSize]
+            )
+
+        # The user's meals are independent of each other: added at the same time, kept in order.
+        return [x for x in parallel_map(create, login.meals) if x is not None]

@@ -1,6 +1,6 @@
 from abc import ABC
 from dataclasses import dataclass
-from typing import Dict, Optional
+from typing import Iterable, Dict, Optional
 
 from injector import inject
 
@@ -72,6 +72,12 @@ class GrpcPropertyByHandleResolver(PropertyByHandleResolver):
         prop = self.service.ByHandleOrCreate(FindSingleHandleRequest(handle=handle))
         self.cache[handle] = prop
         return prop
+
+    def warm(self, handles: Iterable[str]) -> None:
+        """Looks the handles up at the same time (at start-up), so a sign-up doesn't resolve
+        them one by one."""
+        from login.channels import parallel_map
+        parallel_map(self.resolve, [h for h in dict.fromkeys(handles) if h not in self.cache])
 
 
 class UnitTestPropertyResolver(PropertyByHandleResolver):

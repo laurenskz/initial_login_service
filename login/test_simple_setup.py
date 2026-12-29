@@ -1,3 +1,4 @@
+import threading
 import unittest
 from unittest.mock import Mock
 
@@ -87,14 +88,25 @@ class SignUpService(unittest.TestCase):
                    "4": ("Snacks", 0.75, False)}
 
     def setUp(self):
+        # Sign-up adds meals and goal groups at the same time, so the fakes are thread-safe and the
+        # tests don't depend on the order of the calls.
         ids = iter(range(100, 10000))
-        add = lambda *_: AddResponse(id=str(next(ids)))
+        lock = threading.Lock()
+
+        def add(*_):
+            with lock:
+                return AddResponse(id=str(next(ids)))
+
         self.meals, self.users, self.groups, self.diets, self.curated, self.days = (Mock() for _ in range(6))
         self.added_meals = []
+        self.meal_names = {}  # id the fake gave a meal -> its name
 
         def add_meal(m):
-            self.added_meals.append(Meal.FromString(m.SerializeToString()))
-            return add()
+            with lock:
+                self.added_meals.append(Meal.FromString(m.SerializeToString()))
+                meal_id = str(next(ids))
+                self.meal_names[meal_id] = m.name
+                return AddResponse(id=meal_id)
 
         self.meals.Get.side_effect = lambda r: Meal(
             id=r.id, name=self.ADMIN_MEALS[r.id][0],
@@ -152,9 +164,9 @@ class SignUpService(unittest.TestCase):
 
     def test_pick_recipes_turns_smart_recipes_off_and_surprise_me_on(self):
         self.sign_up([("Breakfast", False), ("Lunch", True), ("Dinner", False), ("Snacks", True)])
-        self.assertEqual([(m.name, m.smartRecipes.enabled, m.owner.id, m.id) for m in self.added_meals],
-                         [("Breakfast", False, "152", ""), ("Lunch", True, "152", ""),
-                          ("Dinner", False, "152", ""), ("Snacks", True, "152", "")])
+        self.assertCountEqual([(m.name, m.smartRecipes.enabled, m.owner.id, m.id) for m in self.added_meals],
+                              [("Breakfast", False, "152", ""), ("Lunch", True, "152", ""),
+                               ("Dinner", False, "152", ""), ("Snacks", True, "152", "")])
         # The admin's other smart-recipe settings are kept.
         self.assertEqual({m.smartRecipes.minTime for m in self.added_meals}, {5})
 
@@ -189,9 +201,9 @@ class SignUpService(unittest.TestCase):
         diet = self.sign_up(self.EVERY_MEAL)
         self.curated.Get.assert_not_called()  # no diet chosen at sign-up
         self.assertEqual(diet.owner.id, "152")
-        # Every created meal has the admin's size for that meal.
-        self.assertEqual([(s.meal.id, s.size) for s in diet.mealSizes.sizes],
-                         [("100", 1.0), ("101", 1.0), ("102", 1.25), ("103", 0.75)])
+        # Every created meal has the admin's size for that meal, in the order the user listed them.
+        self.assertEqual([(self.meal_names[s.meal.id], s.size) for s in diet.mealSizes.sizes],
+                         [("Breakfast", 1.0), ("Lunch", 1.0), ("Dinner", 1.25), ("Snacks", 0.75)])
         self.assertEqual([p.id for p in diet.mealBalancingProperties],
                          ["p_kcal", "p_protein", "p_fiber", "p_fat", "p_net_carbs"])
         self.assertEqual({k: (v.min, v.max, v.step) for k, v in diet.portionSizes.conceptValues.items()},
@@ -283,7 +295,7 @@ class SignUpService(unittest.TestCase):
         # B07: "Second breakfast" and "Night snack" were skipped with only a log line.
         diet = self.sign_up([("Breakfast", True), ("Second breakfast", True), ("Lunch", False),
                              ("Night snack", True), ("Elevenses", True), ("Snack", True)])
-        self.assertEqual([m.name for m in self.added_meals],
+        self.assertEqual([self.meal_names[s.meal.id] for s in diet.mealSizes.sizes],
                          ["Breakfast", "Second breakfast", "Lunch", "Night snack", "Elevenses", "Snack"])
         by_name = {m.name: m for m in self.added_meals}
         self.assertEqual(len(diet.mealSizes.sizes), 6)
