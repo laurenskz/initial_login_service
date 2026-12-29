@@ -1,6 +1,7 @@
 from com.baboea.models.meal_pb2 import MealRef
 from com.baboea.services.objective_group_service_pb2_grpc import ObjectiveGroupServiceStub
 from login.simplified_setup import ObjectiveGroupCreator
+from login.channels import parallel_map
 
 from injector import inject
 from typing import Optional, Iterable, List
@@ -53,9 +54,9 @@ class BaseObjectiveGroupCreator(ObjectiveGroupCreator):
         self.property_resolver = property_resolver
 
     def create_user(self, user: UserRef, login: InitialLoginForm) -> Iterable[ObjectiveGroupRef]:
-        return [
-            ObjectiveGroupRef(id=self.objective_group_service.Add(x).id)
-            for x in BaseObjectiveGroupCreator.create_all_objective_groups(
+        # The groups are independent: added at the same time, kept in order.
+        return parallel_map(lambda x: ObjectiveGroupRef(id=self.objective_group_service.Add(x).id),
+                            BaseObjectiveGroupCreator.create_all_objective_groups(
                 reqs=self.use_case.calculate(login),
                 properties=self.properties,
                 application_levels=self.application_levels,
@@ -63,8 +64,7 @@ class BaseObjectiveGroupCreator(ObjectiveGroupCreator):
                 concepts=self.concepts,
                 resolver=self.property_resolver,
                 vitamins=self.vitamins,
-                omega_3_min=omega_3_minimum(login.personal.gender))
-        ]
+                omega_3_min=omega_3_minimum(login.personal.gender)))
 
     @staticmethod
     def create_all_objective_groups(

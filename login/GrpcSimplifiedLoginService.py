@@ -1,6 +1,8 @@
 from typing import Iterable, List
 
 import grpc
+
+from login.channels import run_both
 from injector import inject
 from loguru import logger
 
@@ -64,9 +66,14 @@ class GrpcSimplifiedLoginService(UserInitServiceServicer):
         response: AddResponse = self.user_service.Add(
             User(externalId=request.remoteUserId, name=request.personal.name))
         user: UserRef = UserRef(id=response.id)
-        admin_diet = self.admin_diet.load()
-        meals_with_size = list(self.meal_creator.create_meals(user, request, admin_diet))
-        objective_groups = list(self.objective_creator.create_user(user, request))
+        # Meals (admin diet, then the user's copies) and goal groups don't depend on each other:
+        # made at the same time.
+        def meals():
+            diet = self.admin_diet.load()
+            return diet, list(self.meal_creator.create_meals(user, request, diet))
+
+        (admin_diet, meals_with_size), objective_groups = run_both(
+            meals, lambda: list(self.objective_creator.create_user(user, request)))
         self.day_creator.create_meals(user, request, [m.meal for m in meals_with_size])
         self.user_diet_service.Add(
             self.create_diet(

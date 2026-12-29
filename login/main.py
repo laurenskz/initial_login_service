@@ -60,6 +60,22 @@ class TracebackLoggerInterceptor(grpc.ServerInterceptor):
         return _wrap_rpc_behavior(continuation(handler_call_details), latency_wrapper)
 
 
+def warm_up(injector: Injector):
+    """Looks up, all at once, every nutrient a sign-up's goals use, so the first sign-up on a new
+    instance doesn't resolve ~25 of them one by one (about 4 s)."""
+    from login.dependencies import PropertyByHandleResolver
+    from login.nutrients import NUTRIENT_DATA
+    resolver = injector.get(PropertyByHandleResolver)
+    warm = getattr(resolver, "warm", None)
+    if warm is None:
+        return
+    handles = [o.nutrient1 for o in NUTRIENT_DATA.objectives] + ["sugars", "sfa", "pufa", "omega_3"]
+    try:
+        warm(handles)
+    except Exception:
+        logger.exception("Warm-up failed; nutrients are looked up on first use")
+
+
 def serve():
     logger.info("Starting login service")
     server = grpc.server(futures.ThreadPoolExecutor(max_workers=10), interceptors=[TracebackLoggerInterceptor()])
@@ -72,6 +88,7 @@ def serve():
         CreatorModule()
     ])
     servicer = injector.get(UserInitServiceServicer)
+    warm_up(injector)
     login_service_pb2_grpc.add_UserInitServiceServicer_to_server(servicer, server)
     server.add_insecure_port("[::]:50054")
     logger.info("Server listening on 50054")

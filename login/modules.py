@@ -5,7 +5,7 @@ from typing import Optional
 import grpc
 from loguru import logger
 
-from login.channels import make_channel
+from login.channels import make_channel, parallel_map
 from injector import Module, singleton, provider
 
 from com.baboea.models.concepts_pb2 import ConceptRef
@@ -96,28 +96,20 @@ class DataModule(Module):
     @provider
     @singleton
     def provide_init_properties(self, prop_service: PropertyServiceStub) -> InitProperties:
-        return InitProperties(
-            kcal=prop_service.ByHandleOrCreate(FindSingleHandleRequest(handle="kcal")),
-            protein=prop_service.ByHandleOrCreate(FindSingleHandleRequest(handle="protein")),
-            net_carbs=prop_service.ByHandleOrCreate(FindSingleHandleRequest(handle="net_carbs")),
-            fat=prop_service.ByHandleOrCreate(FindSingleHandleRequest(handle="fat")),
-            fiber=prop_service.ByHandleOrCreate(FindSingleHandleRequest(handle="fiber")),
-            recipe_count=prop_service.ByHandleOrCreate(FindSingleHandleRequest(handle="recipe_count")),
-            food_weight=prop_service.ByHandleOrCreate(FindSingleHandleRequest(handle="food_weight"))
-        )
+        handles = ["kcal", "protein", "net_carbs", "fat", "fiber", "recipe_count", "food_weight"]
+        found = parallel_map(lambda h: prop_service.ByHandleOrCreate(FindSingleHandleRequest(handle=h)), handles)
+        return InitProperties(**dict(zip(handles, found)))
 
     @provider
     @singleton
     def provide_concepts(self, concept_service: ConceptServiceStub) -> Concepts:
-        return Concepts(
-            root=ConceptRef(id=concept_service.ByHandle(FindSingleHandleRequest(handle="root")).id),
-            fat=ConceptRef(id=concept_service.ByHandle(FindSingleHandleRequest(handle="fat")).id),
-            pantry=ConceptRef(id=concept_service.ByHandle(FindSingleHandleRequest(handle="pantry")).id),
-            water=ConceptRef(id=concept_service.ByHandle(FindSingleHandleRequest(handle="water")).id),
-            fruit=ConceptRef(id=concept_service.ByHandle(FindSingleHandleRequest(handle="fruit")).id),
-            vegetable=ConceptRef(id=concept_service.ByHandle(FindSingleHandleRequest(handle="vegetable")).id),
-            supplements=optional_concept(concept_service, "supplements"),
-        )
+        handles = ["root", "fat", "pantry", "water", "fruit", "vegetable"]
+        # The required concepts and the optional one, all at the same time.
+        results = parallel_map(
+            lambda h: optional_concept(concept_service, h) if h == "supplements"
+            else ConceptRef(id=concept_service.ByHandle(FindSingleHandleRequest(handle=h)).id),
+            handles + ["supplements"])
+        return Concepts(**dict(zip(handles, results[:-1])), supplements=results[-1])
 
     @provider
     @singleton
