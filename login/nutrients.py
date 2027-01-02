@@ -45,6 +45,15 @@ NUTRIENT_DATA = VitaminsAndMinerals(
         Objective(nutrient1="selenium", min=55, max=400),
         Objective(nutrient1="zinc", min=11, max=40),
         Objective(nutrient1="potassium", min=4700, max=9500),
-        Objective(nutrient1="sodium", min=0, max=2300)
     ]
 )
+
+# Sodium has its own group, weighted like the macros: in the vitamins group (reward 1) the solver
+# traded 100-300 mg over the 2,300 mg limit for a slightly better macro fit, so a new user's first
+# plan was already "too much salt".
+SALT_LIMIT = VitaminsAndMinerals(
+    name="Salt limit",
+    description="At most 2,300 mg of sodium a day (about 6 g of salt), the upper limit most health agencies advise.",
+    objectives=[Objective(nutrient1="sodium", min=0, max=2300)],
+)
+SALT_LIMIT_REWARD = 10.0

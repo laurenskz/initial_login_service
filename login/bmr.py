@@ -95,7 +95,8 @@ class BaseBmrUseCase(BmrUseCase):
 
 
 KCAL_MARGIN = (0.95, 1.05)
-PROTEIN_MARGIN = (0.95, 1.10)
+# Centred on the target, so the midpoint the app shows as "of 126 g" is the number sign-up promised.
+PROTEIN_MARGIN = (0.925, 1.075)
 
 
 def calculate_bmr(height_cm: float, weight_kg: float, activity_level: ActivityLevel, gender: Gender, age: int,

@@ -64,12 +64,12 @@ def warm_up(injector: Injector):
     """Looks up, all at once, every nutrient a sign-up's goals use, so the first sign-up on a new
     instance doesn't resolve ~25 of them one by one (about 4 s)."""
     from login.dependencies import PropertyByHandleResolver
-    from login.nutrients import NUTRIENT_DATA
+    from login.nutrients import NUTRIENT_DATA, SALT_LIMIT
     resolver = injector.get(PropertyByHandleResolver)
     warm = getattr(resolver, "warm", None)
     if warm is None:
         return
-    handles = [o.nutrient1 for o in NUTRIENT_DATA.objectives] + ["sugars", "sfa", "pufa", "omega_3"]
+    handles = [o.nutrient1 for o in NUTRIENT_DATA.objectives + SALT_LIMIT.objectives] + ["sugars", "sfa", "pufa", "omega_3"]
     try:
         warm(handles)
     except Exception:
