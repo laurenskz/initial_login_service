@@ -14,7 +14,7 @@ from com.baboea.models.users_pb2 import UserRef
 from com.baboea.services.login_service_pb2 import InitialLoginForm
 from login.bmr import UserReqs, BmrUseCase
 from login.dependencies import Concepts, InitProperties, ApplicationLevels, PropertyByHandleResolver
-from login.nutrients import VitaminsAndMinerals
+from login.nutrients import SALT_LIMIT, SALT_LIMIT_REWARD, VitaminsAndMinerals
 from typing import Optional, Iterable
 
 from injector import inject
@@ -95,6 +95,8 @@ class BaseObjectiveGroupCreator(ObjectiveGroupCreator):
             BaseObjectiveGroupCreator.create_fruit_and_veg_objective(properties=properties, concepts=concepts,
                                                                      application_levels=application_levels, user=user),
             BaseObjectiveGroupCreator.create_nutrient_targets(vitamins, resolver, application_levels, user),
+            BaseObjectiveGroupCreator.create_nutrient_targets(SALT_LIMIT, resolver, application_levels, user,
+                                                              reward=SALT_LIMIT_REWARD),
             BaseObjectiveGroupCreator.create_fats_and_sugars_objective(properties, resolver, application_levels,
                                                                        user, omega_3_min),
             BaseObjectiveGroupCreator.create_recipe_preferences_objective(properties, application_levels, user)
@@ -356,7 +358,8 @@ class BaseObjectiveGroupCreator(ObjectiveGroupCreator):
 
     @staticmethod
     def create_nutrient_targets(data: VitaminsAndMinerals, property_resolver: PropertyByHandleResolver,
-                                application_levels: ApplicationLevels, owner: UserRef) -> ObjectiveGroup:
+                                application_levels: ApplicationLevels, owner: UserRef,
+                                reward: float = 1.0) -> ObjectiveGroup:
         nutrient_targets = [
             BaseObjectiveGroupCreator.create_absolute_requirement(
                 min_value=x.min,
@@ -366,7 +369,7 @@ class BaseObjectiveGroupCreator(ObjectiveGroupCreator):
             ) for x in data.objectives
         ]
         return ObjectiveGroup(name=data.name, description=data.description, objectives=nutrient_targets,
-                              owner=owner, reward=1.0)
+                              owner=owner, reward=reward)
 
 
 def omega_3_minimum(gender) -> float:

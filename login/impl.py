@@ -32,7 +32,7 @@ from com.baboea.services.recipe_service_pb2_grpc import RecipeServiceStub
 from com.baboea.services.user_service_pb2_grpc import UserServiceStub
 from login.bmr import BmrUseCase, UserReqs
 from login.dependencies import Concepts, ConceptTags, InitProperties, ApplicationLevels, PropertyByHandleResolver
-from login.nutrients import NUTRIENT_DATA, VitaminsAndMinerals
+from login.nutrients import NUTRIENT_DATA, SALT_LIMIT, SALT_LIMIT_REWARD, VitaminsAndMinerals
 
 
 class GrpcLoginService(UserInitServiceServicer):
@@ -305,6 +305,8 @@ class GrpcLoginService(UserInitServiceServicer):
             GrpcLoginService.create_fruit_and_veg_objective(properties=properties, concepts=concepts,
                                                             application_levels=application_levels, user=user),
             GrpcLoginService.create_nutrient_targets(NUTRIENT_DATA, resolver, application_levels, user),
+            GrpcLoginService.create_nutrient_targets(SALT_LIMIT, resolver, application_levels, user,
+                                                     reward=SALT_LIMIT_REWARD),
             GrpcLoginService.create_recipe_preferences_objective(properties, application_levels, user)
         ]
         custom_meal_sizes = GrpcLoginService.maybe_create_custom_meal_sizes(request, all_meal_refs, user, properties,
@@ -604,7 +606,8 @@ class GrpcLoginService(UserInitServiceServicer):
 
     @staticmethod
     def create_nutrient_targets(data: VitaminsAndMinerals, property_resolver: PropertyByHandleResolver,
-                                application_levels: ApplicationLevels, owner: UserRef) -> ObjectiveGroup:
+                                application_levels: ApplicationLevels, owner: UserRef,
+                                reward: Optional[float] = None) -> ObjectiveGroup:
         nutrient_targets = [
             GrpcLoginService.create_absolute_requirement(
                 min_value=x.min,
@@ -613,8 +616,11 @@ class GrpcLoginService(UserInitServiceServicer):
                 application_levels=application_levels
             ) for x in data.objectives
         ]
-        return ObjectiveGroup(name=data.name, description=data.description, objectives=nutrient_targets,
-                              owner=owner)
+        group = ObjectiveGroup(name=data.name, description=data.description, objectives=nutrient_targets,
+                               owner=owner)
+        if reward is not None:
+            group.reward = reward
+        return group
 
     @staticmethod
     def get_meal_balancing_properties(properties: InitProperties) -> List[PropertyRef]:

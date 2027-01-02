@@ -61,15 +61,17 @@ class SimpleSetupDefaults(unittest.TestCase):
         # Whatever the form says, the simple setup does not ask about protein or carbs.
         reqs = BaseBmrUseCase().calculate(
             form(DesiredSetup.simplified, macros=MacroStrategy.keto, proteinStrategy=ProteinStrategy.low_protein))
-        self.assertAlmostEqual(reqs.minProtein, 80 * 1.5 * 0.95)
-        self.assertAlmostEqual(reqs.maxProtein, 80 * 1.5 * 1.10)
+        self.assertAlmostEqual(reqs.minProtein, 80 * 1.5 * 0.925)
+        self.assertAlmostEqual(reqs.maxProtein, 80 * 1.5 * 1.075)
+        # The app shows the middle of the range as the target: it must be what sign-up promised.
+        self.assertAlmostEqual((reqs.minProtein + reqs.maxProtein) / 2, 80 * 1.5)
         self.assertEqual((reqs.minCarbPercentage, reqs.maxCarbPercentage), (0.4, 0.65))
         self.assertEqual((reqs.minFatPercentage, reqs.maxFatPercentage), (0.2, 0.35))
 
     def test_advanced_setup_still_uses_the_answers(self):
         reqs = BaseBmrUseCase().calculate(
             form(DesiredSetup.advanced, macros=MacroStrategy.keto, proteinStrategy=ProteinStrategy.high_protein))
-        self.assertAlmostEqual(reqs.minProtein, 80 * 2.5 * 0.95)
+        self.assertAlmostEqual(reqs.minProtein, 80 * 2.5 * 0.925)
         self.assertEqual((reqs.minCarbPercentage, reqs.maxCarbPercentage), (0.0, 0.05))
 
 
@@ -208,7 +210,7 @@ class SignUpService(unittest.TestCase):
                          ["p_kcal", "p_protein", "p_fiber", "p_fat", "p_net_carbs"])
         self.assertEqual({k: (v.min, v.max, v.step) for k, v in diet.portionSizes.conceptValues.items()},
                          {"1": (100, 310, 15), "623": (10, 700, 15)})
-        self.assertEqual(len(diet.objectiveGroups), 5)
+        self.assertEqual(len(diet.objectiveGroups), 6)  # ... and the salt limit
 
     def test_no_diet_blocks_ticked_no_call(self):
         self.sign_up(self.EVERY_MEAL)
@@ -290,6 +292,15 @@ class SignUpService(unittest.TestCase):
         self.assertNotIn("p_vitamin_d", ids)
         self.assertIn("supplement", group.description)
         self.assertTrue(all(not (o.useMax and o.max > 10000) for o in group.objectives))
+
+    def test_sodium_limit_is_its_own_group_weighted_like_the_macros(self):
+        # New users' first plans went 100-300 mg over 2,300 mg: at reward 1 the limit lost to the macros.
+        self.sign_up(self.EVERY_MEAL)
+        groups = {g.args[0].name: g.args[0] for g in self.groups.Add.call_args_list}
+        salt = groups["Salt limit"]
+        self.assertEqual([(o.numerator.id, o.useMax, o.max) for o in salt.objectives], [("p_sodium", True, 2300)])
+        self.assertEqual(salt.reward, 10.0)
+        self.assertNotIn("p_sodium", {o.numerator.id for o in groups["Vitamins and minerals"].objectives})
 
     def test_custom_meal_names_are_created_not_dropped(self):
         # B07: "Second breakfast" and "Night snack" were skipped with only a log line.
